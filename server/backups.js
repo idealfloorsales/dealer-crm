@@ -64,12 +64,13 @@ function registerBackups({app, connection, EJSON, User, AuditLog, requireAdmin, 
             return async () => { running = false; await config().updateOne({_id:'lease',owner}, {$set:{until:new Date(0)},$unset:{owner:''}}).catch(() => {}); };
         } catch (error) { running = false; throw error; }
     }
-    async function runDrive(actor, automatic = false) {
-        const release = await lock(); let archive;
+    async function runDrive(actor, automatic = false, reservedRelease) {
+        const release = reservedRelease || await lock(); let archive;
         try {
             const auth = await token();
             const before = await config().findOne({_id:'drive'});
             if (automatic && (!before?.automatic || (before.lastDriveAt && Date.now()-new Date(before.lastDriveAt).getTime()<DAY))) return;
+            await config().updateOne({_id:'drive'}, {$set:{lastAttemptAt:new Date(),lastRunStatus:'running',lastError:null}}, {upsert:true});
             const signal = AbortSignal.timeout(10*60*1000);
             archive = await createArchive({db:connection.db,EJSON,key:key(),signal});
             const name = 'IDEAL-CRM-' + archive.createdAt.replace(/[:.]/g,'-') + '.idealbak';
@@ -84,14 +85,14 @@ function registerBackups({app, connection, EJSON, User, AuditLog, requireAdmin, 
             if (!uploaded.id) throw Error('BACKUP_VERIFY');
             const checked = await (await google('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(uploaded.id)+'?fields=id,size,md5Checksum,shared,trashed', {headers:{Authorization:'Bearer '+auth.access},signal})).json();
             if (checked.trashed || checked.shared || Number(checked.size)!==archive.size || checked.md5Checksum!==archive.md5) throw Error('BACKUP_VERIFY');
-            await config().updateOne({_id:'drive'}, {$set:{lastDriveAt:new Date(),lastFileId:checked.id,lastFileName:name,lastBytes:archive.size,lastCounts:archive.counts,lastError:null}});
+            await config().updateOne({_id:'drive'}, {$set:{lastDriveAt:new Date(),lastFileId:checked.id,lastFileName:name,lastBytes:archive.size,lastCounts:archive.counts,lastError:null,lastRunStatus:'success'}});
             await audit('drive_backup',actor,true,{fileId:checked.id,bytes:archive.size,counts:archive.counts});
             return {ok:true};
         } catch (error) {
-            await config().updateOne({_id:'drive'}, {$set:{lastError:message(error),lastAttemptAt:new Date()}}, {upsert:true}).catch(() => {});
+            await config().updateOne({_id:'drive'}, {$set:{lastError:message(error),lastAttemptAt:new Date(),lastRunStatus:'error'}}, {upsert:true}).catch(() => {});
             await audit('drive_backup',actor,false,{error:message(error)});
             throw error;
-        } finally { if (archive) await archive.cleanup(); await release(); }
+        } finally { try { if (archive) await archive.cleanup(); } finally { await release(); } }
     }
     app.get('/api/admin/backups/status', requireAdmin, async (req,res) => {
         try {
@@ -99,6 +100,7 @@ function registerBackups({app, connection, EJSON, User, AuditLog, requireAdmin, 
             const configured = /^[a-f0-9]{64}$/i.test(env.BACKUP_ENCRYPTION_KEY || '');
             res.json({configured, googleConfigured:!!(c.id&&c.secret), connected:!!s.refreshTokenSecret, automatic:!!s.automatic, busy:running||!!(lease?.until>new Date()), redirectUri:redirect,
                 lastDriveAt:s.lastDriveAt||null,lastDownloadAt:s.lastDownloadAt||null,lastError:s.lastError||null,lastBytes:s.lastBytes||0,
+                lastAttemptAt:s.lastAttemptAt||null,lastRunStatus:s.lastRunStatus||null,
                 folderUrl:s.folderId?'https://drive.google.com/drive/folders/'+s.folderId:null,
                 recoveryKeySaved:!!s.keySavedAt,overdue:!s.lastDriveAt || Date.now()-new Date(s.lastDriveAt).getTime()>36*60*60*1000,
                 schedule:'Проверка раз в 15 минут, копия раз в сутки при работающем сервере. Строгое время на Free не гарантируется.'});
@@ -127,7 +129,10 @@ function registerBackups({app, connection, EJSON, User, AuditLog, requireAdmin, 
     app.post('/api/admin/backups/drive', requireAdmin, async (req,res) => {
         try {
             if (!(await config().findOne({_id:'drive'}))?.keySavedAt) return res.status(409).json({error:'Сначала сохраните ключ восстановления.'});
-            await runDrive(req.user);res.json({ok:true});
+            const release = await lock();
+            // The archive can take minutes. Keep its lifetime independent of the HTTP request.
+            void runDrive(req.user,false,release).catch(() => {});
+            res.status(202).json({ok:true,started:true});
         } catch (error) {res.status(error.message==='BACKUP_BUSY'?409:503).json({error:message(error)});}
     });
     app.put('/api/admin/backups/automatic', requireAdmin, async (req,res) => {
@@ -187,11 +192,11 @@ function registerBackups({app, connection, EJSON, User, AuditLog, requireAdmin, 
         if(!ready() || running || !env.BACKUP_ENCRYPTION_KEY) return;
         try {
             const s = await config().findOne({_id:'drive'});
-            if(s?.automatic && s.refreshTokenSecret && s.keySavedAt && (!s.lastDriveAt||Date.now()-new Date(s.lastDriveAt).getTime()>=DAY) && (!s.lastAttemptAt||Date.now()-new Date(s.lastAttemptAt).getTime()>60*60*1000)) await runDrive(null,true);
+            if(s?.automatic && s.refreshTokenSecret && s.keySavedAt && (!s.lastDriveAt||Date.now()-new Date(s.lastDriveAt).getTime()>=DAY) && (!s.lastError||!s.lastAttemptAt||Date.now()-new Date(s.lastAttemptAt).getTime()>60*60*1000)) await runDrive(null,true);
         } catch (_) { /* Safe user-facing error is persisted by runDrive; never log tokens or database data. */ }
     }
     timer = setInterval(tick,15*60*1000);timer.unref?.();
     const initial = setTimeout(tick,60000);initial.unref?.();
-    return {stop(){clearInterval(timer);clearTimeout(initial);},runDrive};
+    return {stop(){clearInterval(timer);clearTimeout(initial);},runDrive,tick};
 }
 module.exports = {registerBackups, message};

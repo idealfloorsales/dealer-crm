@@ -16,7 +16,9 @@ This copies all non-system collections in the application's current database, in
 
 The export is a sequential online copy, NOT a point-in-time snapshot or MongoDB-native mongodump archive. Concurrent changes across collections can be captured at different moments. Quiesce business writes for a consistent rehearsal. Unsupported collection kinds fail the export rather than being silently skipped. Temporary files use mode 0600 and are removed after delivery/failure; temporary disk on Render is not durable storage. The server limits each operation to 10 minutes and encrypted files to 1 GiB.
 
-Automatic backup is opt-in, no more than once per 24 hours, checked every 15 minutes while the service is awake, with a 15-minute database lease and one-hour failure backoff. Render Free can sleep: there is NO guaranteed schedule. The UI marks copies older than 36 hours overdue. Use an independently scheduled runner or provider snapshots for guaranteed backup intervals. Alerts and immutable retention are not implemented.
+Automatic backup is opt-in, no more than once per 24 hours, checked every 15 minutes while the service is awake, with a 15-minute database lease and one-hour backoff for unresolved failures. Reconnecting Google clears the error, so a previous failed attempt does not delay the next scheduler check. Render Free can sleep: there is NO guaranteed schedule. The UI marks copies older than 36 hours overdue. Use an independently scheduled runner or provider snapshots for guaranteed backup intervals. Alerts and immutable retention are not implemented.
+
+Manual Drive requests acquire the database lease and return HTTP 202 while export and upload continue on the server. Acceptance is not completion: the UI polls status every five seconds while busy, and only `lastDriveAt` records a verified upload. `lastAttemptAt` and `lastRunStatus` track execution; a running status without a live lease indicates an interrupted attempt, not a successful copy. Deployment can interrupt a job; the lease expires after 15 minutes and the scheduler retries. Do not deploy during a recovery-critical export.
 
 ## Restore rehearsal — NEVER against production
 

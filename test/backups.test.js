@@ -62,7 +62,8 @@ test('backup endpoints require administrator; Google callback rejects missing st
     } finally {service.stop();await new Promise(r=>server.close(r));}
 });
 test('Google consent binds single-use state, stores encrypted token, and verifies private Drive upload before success',async()=>{
-    const nativeFetch=global.fetch, rows=new Map(), audits=[];let uploaded;
+    const nativeFetch=global.fetch, rows=new Map(), audits=[];let uploaded, rejectToken=false, unblockUpload;
+    const uploadGate=new Promise(resolve=>{unblockUpload=resolve;});
     const collection={
         findOne:async q=>rows.get(q._id)||null,
         insertOne:async d=>{rows.set(d._id,{...d});},
@@ -72,9 +73,9 @@ test('Google consent binds single-use state, stores encrypted token, and verifie
     global.fetch=async(url,options={})=>{
         if(!String(url).startsWith('https://'))return nativeFetch(url,options);
         const json=(data,status=200,headers={})=>new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json',...headers}});
-        if(String(url)==='https://oauth2.googleapis.com/token')return json(options.body.get('grant_type')==='authorization_code'?{access_token:'access',refresh_token:'private-refresh',scope:'https://www.googleapis.com/auth/drive.file'}:{access_token:'access'});
+        if(String(url)==='https://oauth2.googleapis.com/token')return rejectToken?json({error:'invalid_grant'},400):json(options.body.get('grant_type')==='authorization_code'?{access_token:'access',refresh_token:'private-refresh',scope:'https://www.googleapis.com/auth/drive.file'}:{access_token:'access'});
         if(String(url).includes('/upload/drive/v3/files?uploadType=resumable'))return json({},200,{location:'https://www.googleapis.com/upload/drive/v3/files?upload_id=test'});
-        if(String(url).includes('upload_id=test')){const chunks=[];for await(const chunk of options.body)chunks.push(chunk);uploaded=Buffer.concat(chunks);return json({id:'archive'});}
+        if(String(url).includes('upload_id=test')){await uploadGate;const chunks=[];for await(const chunk of options.body)chunks.push(chunk);uploaded=Buffer.concat(chunks);return json({id:'archive'});}
         if(String(url).includes('/drive/v3/files/archive?'))return json({id:'archive',shared:false,size:String(uploaded.length),md5Checksum:crypto.createHash('md5').update(uploaded).digest('hex')});
         if(String(url).includes('/drive/v3/files?fields=id,shared'))return json({id:'folder',shared:false});
         throw Error('Unexpected Google request');
@@ -91,8 +92,19 @@ test('Google consent binds single-use state, stores encrypted token, and verifie
         assert.equal((await nativeFetch(base+'/backup-google/callback?state='+state+'&code=code',{headers:{cookie},redirect:'manual'})).status,400);
         assert.notEqual(rows.get('drive').refreshTokenSecret,'private-refresh');assert.equal(unseal(rows.get('drive').refreshTokenSecret,key),'private-refresh');
         await nativeFetch(base+'/api/admin/backups/recovery-key');
-        const result=await nativeFetch(base+'/api/admin/backups/drive',{method:'POST'});assert.equal(result.status,200,await result.text());
+        const result=await nativeFetch(base+'/api/admin/backups/drive',{method:'POST'});assert.equal(result.status,202,await result.text());
+        assert.equal(rows.get('drive').lastDriveAt,undefined,'acceptance must not be reported as a verified backup');
+        assert.equal((await (await nativeFetch(base+'/api/admin/backups/status')).json()).busy,true);
+        assert.equal((await nativeFetch(base+'/api/admin/backups/drive',{method:'POST'})).status,409,'a second request must not start a duplicate');
+        unblockUpload();
+        for(let i=0;i<200 && (await (await nativeFetch(base+'/api/admin/backups/status')).json()).busy;i++) await new Promise(r=>setTimeout(r,10));
         assert.equal(rows.get('drive').lastFileId,'archive');assert.equal(rows.get('drive').lastCounts.dealers,1);assert.ok(rows.get('drive').lastDriveAt);
         assert.equal(uploaded.includes(Buffer.from('Дилер IDEAL')),false);assert.equal(JSON.stringify(audits).includes('private-refresh'),false);
-    } finally {service.stop();await new Promise(r=>server.close(r));global.fetch=nativeFetch;}
+        rows.get('drive').lastDriveAt=new Date(0);rows.get('drive').automatic=true;
+        rejectToken=true;await assert.rejects(()=>service.runDrive(null),/GOOGLE_RECONNECT/);
+        const failures=audits.length;await service.tick();assert.equal(audits.length,failures,'an unresolved failure retains its retry backoff');
+        rejectToken=false;rows.get('drive').lastError=null; // OAuth callback clears the resolved error.
+        await service.tick();assert.equal(rows.get('drive').lastRunStatus,'success','reconnection retries without waiting one hour');
+        assert.ok(rows.get('drive').lastDriveAt>new Date(0));
+    } finally {unblockUpload();service.stop();await new Promise(r=>server.close(r));global.fetch=nativeFetch;}
 });
