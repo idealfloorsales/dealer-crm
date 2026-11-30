@@ -357,6 +357,10 @@ document.addEventListener('DOMContentLoaded', () => {
         el('stories-state').textContent=labels[stories.state] || 'Подготовка';
         el('stories-note').textContent='Сторис · '+(stories.startedAt ? 'с '+checkedDate.format(new Date(stories.startedAt)) : 'подключение готовится')+
             '. Найденные сторис учитываются вместе с постами и Reels. Полная история сторис за месяц пока не собрана.';
+        if(stories.recognition) {
+            const r=stories.recognition;
+            el('stories-note').textContent+=' Распознано с IDEAL FLOOR: '+r.matched+'. Ожидают проверки: '+r.pending+'.';
+        }
         if(data.canManageConnection && stories.error) el('stories-note').textContent+=' Код проверки: '+stories.error+'.';
     }
     function renderConnection() {
@@ -487,9 +491,11 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     function scheduleRefresh() {
         clearTimeout(refreshTimer);
-        if ((data?.stories?.configured && ['waiting','starting','running'].includes(data.stories.state) || data?.connection?.connected!==false) && !panel.hidden && !document.hidden && (data?.stories?.configured && ['waiting','starting','running'].includes(data.stories.state) || data?.rows.some(row=>row.coverage?.pending || row.posts.some(p=>!p.ideal && p.day.startsWith(data.month) && p.visual?.status==='queued')))) {
-            refreshTimer=setTimeout(()=>load(true),45000);
-        }
+        if(!data || panel.hidden || document.hidden) return;
+        const collectingStories=data.stories?.configured && ['waiting','starting','running'].includes(data.stories.state);
+        const checkingFeed=data.connection?.connected!==false && data.rows.some(row=>row.coverage?.pending);
+        const checkingMedia=data.rows.some(row=>row.posts.some(p=>!p.ideal && p.day.startsWith(data.month) && p.visual?.status==='queued'));
+        if(collectingStories || checkingFeed || checkingMedia) refreshTimer=setTimeout(()=>load(true),45000);
     }
     async function load(quiet=false) {
         quiet=quiet===true && data?.month===el('month').value;

@@ -38,7 +38,7 @@ function normalizeItems(items,usernames,now=new Date()) {
 function install({mongoose,Dealer,getWorkingDealerFilter,archive,app,requireAdmin,summarize}) {
     const schema=new mongoose.Schema({_id:String,state:String,runId:String,datasetId:String,usernames:[String],
         leaseUntil:Date,startedAt:Date,finishedAt:Date,error:String,received:Number,rejected:Number,costUsd:Number,retries:{type:Number,default:0},
-        recognitionReported:Boolean,accounts:[{_id:false,username:String,status:String,checkedAt:Date}]});
+        recognitionReported:Boolean,recognition:{total:Number,matched:Number,pending:Number,unavailable:Number},accounts:[{_id:false,username:String,status:String,checkedAt:Date}]});
     const Job=mongoose.model('InstagramStoriesJob',schema);
     let busy=false;
     const configured=()=>Boolean(process.env.APIFY_TOKEN?.trim());
@@ -58,7 +58,7 @@ function install({mongoose,Dealer,getWorkingDealerFilter,archive,app,requireAdmi
         const job=await Job.findById(PILOT).lean();
         return {configured:configured(),mode:'pilot',state:job?.state || 'waiting',startedAt:job?.startedAt || null,
             finishedAt:job?.finishedAt || null,received:job?.received || 0,rejected:job?.rejected || 0,
-            error:job?.error || '',costUsd:job?.costUsd ?? null,
+            error:job?.error || '',costUsd:job?.costUsd ?? null,recognition:job?.recognition || null,
             accounts:(job?.accounts || []).filter(a=>!usernames || usernames.includes(a.username)).map(a=>({username:a.username,status:a.status,checkedAt:a.checkedAt}))};
     }
     async function tick() {
@@ -75,10 +75,9 @@ function install({mongoose,Dealer,getWorkingDealerFilter,archive,app,requireAdmi
                 const finished=await Job.findOne({_id:PILOT,state:{$in:['completed','partial']},recognitionReported:{$ne:true}}).lean();
                 if(finished && summarize) {
                     const result=await summarize(finished.usernames);
-                    if(!result.pending) {
-                        const claimed=await Job.updateOne({_id:PILOT,recognitionReported:{$ne:true}},{$set:{recognitionReported:true}});
-                        if(claimed.modifiedCount) console.info('Instagram stories recognition total='+result.total+' matched='+result.matched+' unavailable='+result.unavailable);
-                    }
+                    const changed=['total','matched','pending','unavailable'].some(key=>finished.recognition?.[key]!==result[key]);
+                    await Job.updateOne({_id:PILOT},{$set:{recognition:result,recognitionReported:!result.pending}});
+                    if(changed) console.info('Instagram stories recognition total='+result.total+' matched='+result.matched+' pending='+result.pending+' unavailable='+result.unavailable);
                 }
                 return;
             }
