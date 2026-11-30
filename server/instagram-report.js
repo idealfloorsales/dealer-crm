@@ -107,7 +107,7 @@ function classify(posts, products, competitors, revealProducts=true) {
             ? post.likeCount + post.commentsCount : null;
         return { id: post.id, username: post.username, day: dayOf(post.timestamp), skus:revealProducts ? skus : [], namedSkus:revealProducts ? namedSkus : [],
             brands, ideal:Boolean(hasBrand || skus.length || post.visual?.status==='matched'),
-            visual:publicVisual(post),
+            kind:post.kind || 'post',visual:publicVisual(post),
             visualSku:revealProducts && post.visual?.status==='matched' && post.visual.method==='sku' ? post.visual.sku : undefined,
             interactions, url: /^https:\/\/(?:www\.)?instagram\.com\//i.test(post.permalink) ? post.permalink : '' };
     });
@@ -116,7 +116,7 @@ function install(options) {
     const { mongoose, app, Dealer, Product, Sales, CompRef, Snapshot, Scan,
         getDealerFilter, getWorkingDealerFilter, hasPermission, requirePermission, syncDealer, getConnection, checkAccess, connectionStatus } = options;
     const schema = new mongoose.Schema({ username: String, id: String, timestamp: Date, caption: String,
-        permalink: String, textMatch: Boolean, likeCount: Number, commentsCount: Number,
+        kind:String, permalink: String, textMatch: Boolean, likeCount: Number, commentsCount: Number,
         visual: {type:new mongoose.Schema({status:String,method:String,sku:String,source:String,slide:Number,seconds:Number,checkedAt:Date},{_id:false})},
         visualInput:{type:mongoose.Schema.Types.Mixed,select:false},visualLease:{type:String,select:false},visualDue:{type:Date,select:false} });
     schema.index({ username: 1, id: 1 }, { unique: true });
@@ -132,7 +132,7 @@ function install(options) {
         const writes = posts.filter(p => p.id && p.timestamp).map(p => {
             const filter = { username: username.toLowerCase(), id: p.id };
             return { updateOne: { filter, update: { $set: { ...filter, timestamp: p.timestamp,
-                caption: p.caption, permalink: p.permalink, textMatch: p.textMatch,
+                kind:p.kind || 'post',caption: p.caption, permalink: p.permalink, textMatch: p.textMatch,
                 likeCount: p.likeCount, commentsCount: p.commentsCount } }, upsert: true } };
         });
         if (writes.length) {
@@ -140,6 +140,8 @@ function install(options) {
             await visualQueue.enqueue(username,posts);
         }
     }
+
+    const stories=require('./instagram-stories').install({...options,archive});
 
     // Advance even after an inaccessible profile; retry on the next rotation.
     const Rotation = mongoose.model('InstagramReportRotation', new mongoose.Schema({
@@ -285,7 +287,7 @@ function install(options) {
                     posts:classify(usernames.flatMap(name=>grouped.get(name)||[]),products,brands,canMatrix), daily:daily.filter(s => s.dealer === id).map(s => ({day:s.day,sku:s.sku,sqm:s.sqm})),
                     sales:facts.length ? facts.reduce((a,s)=>a+s.fact,0) : null };
             });
-            res.json({month, rows, connection:connectionStatus(connection),canManageConnection:req.user?.role==='admin' && req.user?.permissions?.is_admin===true,
+            res.json({month, rows, stories:await stories.status(handles),connection:connectionStatus(connection),canManageConnection:req.user?.role==='admin' && req.user?.permissions?.is_admin===true,
                 canSales, canMatrix, canCompetitors, hasCompetitorBrands:brands.length > 0,
                 canImport:canSales && hasPermission(req,'can_edit_sales_fact'),
                 catalog:canMatrix ? catalog.map(p => ({id:String(p._id),sku:p.sku,name:p.name,collection:p.collection,archived:p.is_archived})) : []});
@@ -329,7 +331,7 @@ function install(options) {
         ]);
         return new Map(classify(records,productDirectory(products),[],false).map(post=>[post.id,{ideal:post.ideal,visual:post.visual}]));
     }
-    return { archive,previewEvidence,queueDealers,resumeAfterLogin };
+    return { archive,previewEvidence,queueDealers,resumeAfterLogin,stories };
 }
 function periodCoverage(usernames,month,byScan,now) {
     const next=offsetMonth(month,1);

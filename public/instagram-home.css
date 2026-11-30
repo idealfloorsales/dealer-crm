@@ -184,3 +184,7 @@ html[data-crm-theme=dark] #home-instagram {
 #home-instagram .ig-primary{background:var(--ig-text);color:var(--ig-card);border-color:var(--ig-text)}
 @media(max-width:900px){#home-instagram .ig-toolbar{grid-template-columns:1fr 1fr}.ig-filters>summary{grid-column:auto}.ig-head{flex-wrap:wrap}.ig-totals>div+div{padding-left:12px}}
 @media(max-width:540px){.ig-head{padding:16px}.ig-head-actions{width:100%;justify-content:space-between;gap:7px}.ig-head-actions .ig-action{font-size:.72rem}#home-instagram .ig-toolbar{padding:16px;gap:10px}.ig-totals{grid-template-columns:1fr 1fr;gap:16px}.ig-totals>div:nth-child(3){border:0;padding:0}#ig-overview{padding:0 16px 16px}.ig-totals dd{font-size:1.4rem}.ig-connection{margin:14px 16px 0;flex-wrap:wrap}.ig-connection>.ig-action{margin-left:28px}.ig-connection>div{min-width:160px}.ig-filter-grid{grid-template-columns:1fr 1fr}.ig-dialog-head,.ig-dialog-body,.ig-dialog-footer{padding:15px}.ig-dialog-head>div>i{display:none}.ig-scope-head{gap:8px}.ig-scope-head .ig-action{font-size:.72rem;flex-shrink:0}.ig-scope-head strong{font-size:.78rem}}
+
+.ig-stories-status{display:grid;gap:5px;margin:16px 22px 0;padding:12px 14px;border:1px solid var(--ig-border);border-radius:10px;background:var(--ig-inset)}
+.ig-stories-status strong{font-size:.8rem}.ig-stories-status strong span{margin-left:8px;font-weight:500;color:var(--ig-muted)}.ig-stories-status small{color:var(--ig-muted);font-size:.74rem;line-height:1.5}
+@media(max-width:540px){.ig-stories-status{margin:14px 16px 0}}

@@ -67,7 +67,7 @@ document.addEventListener('DOMContentLoaded', () => {
             posts.length>0 || (row.hasMonthCheck ?? (row.checked && monthFormat.format(new Date(row.checked))===data.month));
         const outstanding=posts.filter(p=>!p.ideal && p.visual?.status!=='no_match');
         const queued=outstanding.filter(p=>p.visual?.status==='queued').length;
-        const known=feedKnown && !outstanding.length;
+        const known=feedKnown && !outstanding.length && !data.stories?.configured;
         return {posts,earlier,own,productPosts,bySku,samples,silent,rivals,oldRivals,known,feedKnown,outstanding,queued,
             brands:groupPosts(rivals,p=>p.brands),previousBrands:groupPosts(oldRivals,p=>p.brands),
             previousKnown:Boolean(row.previousCoverage?.total && row.previousCoverage.checked===row.previousCoverage.total),credits:InstagramAccounts.credits(posts),daily:row.daily.filter(p=>inScope(p.sku))};
@@ -78,7 +78,11 @@ document.addEventListener('DOMContentLoaded', () => {
         switch (el('focus').value) {
             case 'silent': return s.known && s.silent.length>0;
             case 'near': return s.known && s.credits===7;
-            case 'rising': return s.feedKnown && s.previousKnown && s.earlier.length && s.posts.length && s.rivals.length/s.posts.length > s.oldRivals.length/s.earlier.length;
+            case 'rising': {
+                const current=s.posts.filter(p=>p.kind!=='story'),earlier=s.earlier.filter(p=>p.kind!=='story');
+                return s.feedKnown && s.previousKnown && earlier.length && current.length &&
+                    current.filter(p=>p.brands.length).length/current.length > earlier.filter(p=>p.brands.length).length/earlier.length;
+            }
             default: return true;
         }
     }
@@ -107,7 +111,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const metrics = elem('span',null,'ig-metrics');
         const pending = data.connection && !data.connection.connected ? 'Требуется доступ Meta' : !row.username ? 'Нет профиля' : row.coverage?.pending ? 'Проверяется месяц' :
-            !s.feedKnown ? 'История за месяц неполная' : s.queued ? 'Проверяются фото и видео' : 'Часть медиа не проверена';
+            !s.feedKnown ? 'История за месяц неполная' : data.stories?.configured ? 'История сторис неполная' : s.queued ? 'Проверяются фото и видео' : 'Часть медиа не проверена';
         metrics.append(metric('IDEAL FLOOR',s.known || s.own.length ? s.own.length : null,words.posts[plurals.select(s.own.length)],
             s.known ? (s.own.length ? 'Последний · '+date(s.own[0].day) : '') : pending,'ig-own'));
         if (data.canMatrix) metrics.append(metric('Наши декоры',s.known || s.productPosts.size ? s.productPosts.size : null,'в постах',s.samples.length+' на витрине','ig-products'));
@@ -137,7 +141,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const line = elem('div',null,'ig-entry');
         const time = elem('time',date(post.day));
         time.dateTime = post.day;
-        const type = /\/reels?\//i.test(post.url) ? 'Reels' : 'Публикация';
+        const type = post.kind==='story' ? 'Сторис' : /\/reels?\//i.test(post.url) ? 'Reels' : 'Публикация';
         const title = [type,post.username && '@'+post.username].filter(Boolean).join(' · ');
         const link = elem(post.url ? 'a' : 'span',title);
         if (post.url) {
@@ -328,7 +332,7 @@ document.addEventListener('DOMContentLoaded', () => {
             for (const post of row.posts) if (post.day.startsWith(data.month)) posts.set(post.username+'/'+post.id,post);
         }
         const checked=[...accounts.values()].filter(a=>a.checked).length;
-        const known=accounts.size>0 && checked===accounts.size;
+        const known=accounts.size>0 && checked===accounts.size && !data.stories?.configured;
         const own=[...posts.values()].filter(p=>p.ideal);
         const visualPending=[...posts.values()].some(p=>!p.ideal && p.visual?.status!=='no_match');
         const number=(n,complete)=>n ? (complete?'':'≥ ')+fmt(n) : complete?'0':'—';
@@ -342,7 +346,18 @@ document.addEventListener('DOMContentLoaded', () => {
             !known ? 'Проверка месяца завершена не у всех страниц. Показаны найденные публикации, итог уточняется.' :
             visualPending ? 'Ленты загружены. Часть фото и видео ожидает распознавания или недоступна для проверки.' : 'Ленты проверены. Зачёт — одна публикация IDEAL FLOOR за день на каждой странице.';
         el('batch').disabled=!accounts.size || data.connection?.connected===false;
+        renderStories();
         renderConnection();
+    }
+    function renderStories() {
+        const stories=data.stories;
+        el('stories-status').hidden=!stories?.configured;
+        if(!stories?.configured) return;
+        const labels={waiting:'Подготовка теста',starting:'Запускается тест',running:'Идёт тест',completed:'Тест завершён',partial:'Получена часть данных',failed:'Сбор требует проверки'};
+        el('stories-state').textContent=labels[stories.state] || 'Подготовка';
+        el('stories-note').textContent='Сторис · '+(stories.startedAt ? 'с '+checkedDate.format(new Date(stories.startedAt)) : 'подключение готовится')+
+            '. Найденные сторис учитываются вместе с постами и Reels. Полная история сторис за месяц пока не собрана.';
+        if(data.canManageConnection && stories.error) el('stories-note').textContent+=' Код проверки: '+stories.error+'.';
     }
     function renderConnection() {
         const state=data.connection?.state;
@@ -472,7 +487,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     function scheduleRefresh() {
         clearTimeout(refreshTimer);
-        if (data?.connection?.connected!==false && !panel.hidden && !document.hidden && data?.rows.some(row=>row.coverage?.pending || row.posts.some(p=>!p.ideal && p.day.startsWith(data.month) && p.visual?.status==='queued'))) {
+        if ((data?.stories?.configured && ['waiting','starting','running'].includes(data.stories.state) || data?.connection?.connected!==false) && !panel.hidden && !document.hidden && (data?.stories?.configured && ['waiting','starting','running'].includes(data.stories.state) || data?.rows.some(row=>row.coverage?.pending || row.posts.some(p=>!p.ideal && p.day.startsWith(data.month) && p.visual?.status==='queued')))) {
             refreshTimer=setTimeout(()=>load(true),45000);
         }
     }
