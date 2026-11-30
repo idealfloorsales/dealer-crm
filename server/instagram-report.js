@@ -1,5 +1,5 @@
 'use strict';
-const {handle, handles: dealerHandles} = require('../public/instagram-accounts');
+const {handle, handles: dealerHandles, audit} = require('../public/instagram-accounts');
 const {brandInCaption, localMonth, monthStart, offsetMonth} = require('./instagram-feed');
 
 const localDate = new Intl.DateTimeFormat('sv-SE', {
@@ -152,6 +152,31 @@ function install(options) {
             unavailable:posts.filter(p=>!p.ideal && ['partial','unavailable'].includes(p.visual?.status)).length};
     }});
 
+    async function logCoverageAudit(attempt=0) {
+        if(mongoose.connection.readyState!==1) {
+            if(attempt<12) setTimeout(()=>logCoverageAudit(attempt+1),10000).unref();
+            return;
+        }
+        try {
+            const month=localMonth(new Date());
+            const dealers=await Dealer.find(getWorkingDealerFilter({})).select('city instagram instagram_extra').lean();
+            const usernames=[...new Set(dealers.flatMap(dealerHandles))];
+            const [records,scans,catalog,connection,storyStatus]=await Promise.all([
+                History.find({username:{$in:usernames},timestamp:{$gte:monthStart(month),$lt:monthStart(offsetMonth(month,1))}}).select('username id kind timestamp caption textMatch visual permalink').lean(),
+                Scan.find({username:{$in:usernames},month:{$in:[month,offsetMonth(month,1)]}}).select('username month checkedAt pending issue').lean(),
+                Product.find({product_type:{$ne:'equipment'}}).select('sku name').lean(),getConnection(),stories.status(usernames)
+            ]);
+            const products=productDirectory(catalog),byScan=new Map(scans.map(s=>[s.username+'/'+s.month,s]));
+            const posts=classify(records,products,[],false),now=new Date();
+            for(const [scope,subset] of [['all',dealers],['astana',dealers.filter(d=>String(d.city || '').toLocaleLowerCase('ru').includes('астана'))]]) {
+                const rows=subset.map(d=>{const names=dealerHandles(d);return {usernames:names,coverage:periodCoverage(names,month,byScan,now),posts:posts.filter(p=>names.includes(p.username))};});
+                const report=audit(rows,month,storyStatus);
+                console.info('Instagram coverage audit '+JSON.stringify({scope,month,connection:connectionStatus(connection).state,pausedUntil:connectionStatus(connection).pausedUntil,...report}));
+            }
+        } catch(error) {console.warn('Instagram coverage audit failed',error.name);}
+    }
+    setTimeout(logCoverageAudit,20000).unref();
+
     // Advance even after an inaccessible profile; retry on the next rotation.
     const Rotation = mongoose.model('InstagramReportRotation', new mongoose.Schema({
         _id: String, lastDealer: mongoose.Schema.Types.ObjectId
@@ -159,10 +184,11 @@ function install(options) {
     let running = false;
     let pausedUntil = 0;
     let migrated = false;
-    const mustPause = error => [4,17,32,613].includes(error.metaCode) || error.status===429;
+    const mustPause = error => !error.locallyDeferred && ([4,17,32,613,80002].includes(error.metaCode) || error.status===429);
     async function refresh(dealer,username,month) {
         try { await syncDealer(dealer,username,month); }
         catch (error) {
+            if(error.locallyDeferred) return;
             if (mustPause(error) || error.metaCode===190 || error.reauthorize) throw error;
             console.warn('Instagram profile update failed',error.metaCode || error.name);
         }

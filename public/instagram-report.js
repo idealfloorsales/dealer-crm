@@ -343,11 +343,25 @@ document.addEventListener('DOMContentLoaded', () => {
         el('scope-title').textContent=(el('city').selectedOptions[0]?.textContent || 'Все города')+' · '+rows.length+' дилеров';
         el('coverage-note').textContent= !accounts.size ? 'В этой выборке нет страниц Instagram.' :
             data.connection?.connected===false ? 'Загрузка приостановлена. Показаны сохранённые данные. Итог месяца будет доступен после восстановления доступа Meta и проверки страниц.' :
-            !known ? 'Проверка месяца завершена не у всех страниц. Показаны найденные публикации, итог уточняется.' :
+            !known ? 'Данные за месяц неполные. Это количество найденных совпадений в загруженных материалах. Разбивка загрузки и распознавания приведена ниже.' :
             visualPending ? 'Ленты загружены. Часть фото и видео ожидает распознавания или недоступна для проверки.' : 'Ленты проверены. Зачёт — одна публикация IDEAL FLOOR за день на каждой странице.';
         el('batch').disabled=!accounts.size || data.connection?.connected===false;
+        renderAudit(rows);
         renderStories();
         renderConnection();
+    }
+    function renderAudit(rows) {
+        const report=InstagramAccounts.audit(rows,data.month,data.stories);
+        el('audit-accounts').textContent='Instagram указан у '+report.linked+' из '+report.dealers+' дилеров · '+report.accounts+' страниц. '+
+            'Лента за месяц проверена у '+report.feedChecked+' из '+report.accounts+' страниц. '+
+            (data.stories?.configured ? 'Пробный сбор сторис затронул '+report.storiesTouched+' из '+report.accounts+' страниц.' : 'Сбор сторис не подключён.');
+        el('audit-rows').replaceChildren(...Object.entries(report.byType).map(([type,values])=>{
+            const tr=elem('tr');
+            for(const value of [{post:'Посты',reel:'Reels',story:'Сторис'}[type],values.received,values.matched,values.queued,values.unavailable]) tr.append(elem('td',value));
+            return tr;
+        }));
+        el('audit-media').textContent='Совпадения по тексту и артикулам · '+report.textMatched+'. По изображениям и кадрам · '+report.visualMatched+'. '+
+            'На проверенных фото и выбранных кадрах совпадений не найдено · '+report.noMatch+'.';
     }
     function renderStories() {
         const stories=data.stories;
@@ -365,8 +379,14 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     function renderConnection() {
         const state=data.connection?.state;
-        el('connection').hidden=!state || state==='connected';
-        if (!state || state==='connected') return;
+        const paused=+new Date(data.connection?.pausedUntil || 0)>Date.now();
+        el('connection').hidden=!state || (state==='connected' && !paused);
+        if (!state || (state==='connected' && !paused)) return;
+        if(paused && state==='connected') {
+            el('connection-title').textContent='Meta временно ограничила запросы';
+            el('connection-detail').textContent='Следующая попытка после '+checkedDate.format(new Date(data.connection.pausedUntil))+'. Найденные публикации сохранены. Загрузка продолжится автоматически.';
+            el('connect').hidden=true;el('page-picker').hidden=true;return;
+        }
         el('connection-title').textContent=state==='reauthorize' ? 'Нужно восстановить доступ Meta' : state==='select_page' ? 'Выберите страницу Facebook' : 'Подключите Meta';
         el('connection-detail').textContent=data.canManageConnection ? 'Подтвердите подключение для загрузки публикаций дилеров.' : 'Администратору CRM нужно подтвердить подключение Meta.';
         el('connect').hidden=!data.canManageConnection;
@@ -493,7 +513,7 @@ document.addEventListener('DOMContentLoaded', () => {
         clearTimeout(refreshTimer);
         if(!data || panel.hidden || document.hidden) return;
         const collectingStories=data.stories?.configured && ['waiting','starting','running'].includes(data.stories.state);
-        const checkingFeed=data.connection?.connected!==false && data.rows.some(row=>row.coverage?.pending);
+        const checkingFeed=data.connection?.connected!==false && (Boolean(data.connection?.pausedUntil) || data.rows.some(row=>row.coverage?.pending));
         const checkingMedia=data.rows.some(row=>row.posts.some(p=>!p.ideal && p.day.startsWith(data.month) && p.visual?.status==='queued'));
         if(collectingStories || checkingFeed || checkingMedia) refreshTimer=setTimeout(()=>load(true),45000);
     }

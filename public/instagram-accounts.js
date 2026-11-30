@@ -25,6 +25,34 @@
         return new Set(posts.filter(p => p.ideal).map(p => p.username + '/' + p.day)).size;
     }
 
+    function audit(rows,month,stories={}) {
+        const accounts=new Map(),posts=new Map(),storyAccounts=new Set();
+        let linked=0;
+        for(const row of rows) {
+            if(row.usernames?.length) linked++;
+            for(const username of row.usernames || []) if(!accounts.has(username)) accounts.set(username,{username,checked:false});
+            for(const account of row.coverage?.accounts || []) accounts.set(account.username,account);
+            for(const post of row.posts || []) if(post.day.startsWith(month)) posts.set(post.username+'/'+post.id,post);
+        }
+        for(const account of stories.accounts || []) if(accounts.has(account.username)) storyAccounts.add(account.username);
+        const byType={post:{received:0,matched:0,queued:0,unavailable:0},reel:{received:0,matched:0,queued:0,unavailable:0},story:{received:0,matched:0,queued:0,unavailable:0}};
+        let visualMatched=0,textMatched=0,noMatch=0;
+        for(const post of posts.values()) {
+            const type=post.kind==='story' ? 'story' : /\/reels?\//i.test(post.url || '') ? 'reel' : 'post';
+            const count=byType[type];count.received++;
+            if(post.ideal) {count.matched++;if(post.visual?.status==='matched') visualMatched++;else textMatched++;}
+            else if(!post.visual || post.visual.status==='queued') count.queued++;
+            else if(['partial','unavailable'].includes(post.visual.status)) count.unavailable++;
+            else if(post.visual.status==='no_match') noMatch++;
+        }
+        const scanned=[...accounts.values()];
+        return {dealers:rows.length,linked,accounts:accounts.size,feedChecked:scanned.filter(a=>a.checked).length,
+            feedPending:scanned.filter(a=>a.pending).length,feedRateLimited:scanned.filter(a=>a.issue==='rate').length,
+            feedUnavailable:scanned.filter(a=>a.issue==='profile').length,storiesTouched:storyAccounts.size,
+            received:posts.size,matched:[...posts.values()].filter(p=>p.ideal).length,credits:credits([...posts.values()]),
+            visualMatched,textMatched,noMatch,byType};
+    }
+
     function visualLabel(v) {
         if (v?.status==='matched') {
             const mark={logo:'Фирменный логотип',lettering:'Надпись IDEAL FLOOR',sku:'Артикул из матрицы'}[v.method];
@@ -40,7 +68,7 @@
     }
 
     if (typeof module !== 'undefined' && module.exports) {
-        module.exports = {handle, handles, credits, visualLabel};
+        module.exports = {handle, handles, credits, visualLabel, audit};
         return;
     }
     function addField(box, value) {
@@ -88,7 +116,7 @@
         const raw = inputs.map(input=>input.value.trim()).filter(Boolean);
         return {instagram:raw[0] || '',instagram_extra:raw.slice(1)};
     }
-    window.InstagramAccounts = {handle,handles,credits,visualLabel,fill,values};
+    window.InstagramAccounts = {handle,handles,credits,visualLabel,audit,fill,values};
     document.addEventListener('DOMContentLoaded',()=>{
         for (const id of ['instagram','edit_instagram']) if (document.getElementById(id)) fields(id);
     });

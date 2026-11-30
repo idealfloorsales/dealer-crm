@@ -44,6 +44,7 @@ function installInstagramMonitor(options) {
         connectedBy: { type: String, default: '' },
         connectedAt: { type: Date, default: null },
         authInvalidAt: Date,
+        rateLimitedUntil:Date,nextSyncAt:Date,
         accessCheckedAt: Date,
         userTokenExpiresAt: { type: Date, default: null }
     }, { timestamps: true, collection: 'instagram_monitor_connection' });
@@ -131,6 +132,13 @@ function installInstagramMonitor(options) {
                 const error = new Error(String(payload.error?.message || 'Meta не выполнила запрос'));
                 error.metaCode = Number(payload.error?.code) || 0;
                 error.status = response.status;
+                let minutes=0;
+                try {
+                    const usage=JSON.parse(response.headers.get('x-business-use-case-usage') || '{}');
+                    minutes=Math.max(0,...Object.values(usage).flat().map(row=>Number(row.estimated_time_to_regain_access)||0));
+                } catch (_) {}
+                const retry=Number(response.headers.get('retry-after')) || 0;
+                error.retryDelayMs=Math.min(86400000,Math.max(3600000,minutes*60000,retry*1000));
                 throw error;
             }
             return payload;
@@ -182,6 +190,8 @@ function installInstagramMonitor(options) {
     }
 
     function profileErrorMessage(error) {
+        if(error?.locallyDeferred) return 'Проверка ожидает очереди запросов Meta. Результат будет обновлён после загрузки.';
+        if([4,17,32,613,80002].includes(error?.metaCode) || error?.status===429) return 'Meta временно ограничила запросы. Проверка продолжится после паузы.';
         if (error?.metaCode === 190) return 'Подключение Meta истекло. Администратору нужно подключить Instagram заново.';
         if ([10, 100, 200].includes(Number(error?.metaCode))) {
             return 'Meta не отдала этот профиль. Обычно так бывает, если аккаунт дилера личный/закрытый или не выданы права Instagram Public Content.';
@@ -198,7 +208,7 @@ function installInstagramMonitor(options) {
         const state=connection?.authInvalidAt ? 'reauthorize' : page?.instagramUserId && page.pageTokenEncrypted ? 'connected' :
             connection?.pages?.some(p=>p.instagramUserId) ? 'select_page' : 'not_connected';
         return {state,connected:state==='connected',account:page?.instagramUsername || '',connectedAt:connection?.connectedAt || null,
-            invalidAt:connection?.authInvalidAt || null};
+            pausedUntil:+new Date(connection?.rateLimitedUntil || 0)>Date.now() ? connection.rateLimitedUntil : null,invalidAt:connection?.authInvalidAt || null};
     }
 
     async function checkedConnection(connection,page,invalid) {
@@ -208,8 +218,22 @@ function installInstagramMonitor(options) {
         const now=new Date();
         await Connection.updateOne(key,{$set:invalid ? {authInvalidAt:now,accessCheckedAt:now} : {accessCheckedAt:now}});
     }
+    async function deferRateLimit(connection,error) {
+        if(![4,17,32,613,80002].includes(error.metaCode) && error.status!==429) return;
+        const until=new Date(Date.now()+(error.retryDelayMs || 3600000));
+        await Connection.updateOne({_id:connection._id,connectedAt:connection.connectedAt},{$max:{rateLimitedUntil:until}});
+    }
+    async function reserveSync(connection) {
+        const now=new Date();
+        const interval=options.graphIntervalMs ?? 120000;
+        const reserved=await Connection.findOneAndUpdate({_id:connection._id,connectedAt:connection.connectedAt,
+            $and:[{$or:[{nextSyncAt:{$exists:false}},{nextSyncAt:null},{nextSyncAt:{$lte:now}}]},
+                {$or:[{rateLimitedUntil:{$exists:false}},{rateLimitedUntil:null},{rateLimitedUntil:{$lte:now}}]}]},
+            {$set:{nextSyncAt:new Date(+now+interval)}},{new:true}).lean();
+        if(!reserved) throw Object.assign(new Error('Проверка ожидает очереди запросов Meta.'),{status:429,locallyDeferred:true});
+    }
     async function checkAccess(connection) {
-        if (connectionStatus(connection).state!=='connected') return false;
+        if (connectionStatus(connection).state!=='connected' || Math.max(+new Date(connection?.rateLimitedUntil || 0),+new Date(connection?.nextSyncAt || 0))>Date.now()) return false;
         if (+new Date(connection.accessCheckedAt || 0)>Date.now()-3600000) return true;
         const page=connection.pages.find(p=>p.pageId===connection.selectedPageId);
         let token;
@@ -217,7 +241,7 @@ function installInstagramMonitor(options) {
         catch (_) {await checkedConnection(connection,page,true);return false;}
         try {await graphGet(page.instagramUserId,token,{fields:'id'});}
         catch (error) {
-            if (error.metaCode!==190) throw error;
+            if (error.metaCode!==190) {await deferRateLimit(connection,error);throw error;}
             await checkedConnection(connection,page,true);
             console.warn('Instagram access requires a new Meta login',190);
             return false;
@@ -474,6 +498,7 @@ function installInstagramMonitor(options) {
                 error.status = 409;
                 throw error;
             }
+            await reserveSync(connection);
             const now=new Date();
             const query={username,month};
             const record=await Scan.findOneAndUpdate(query,{$setOnInsert:{...query,revision:0}},
@@ -507,15 +532,16 @@ function installInstagramMonitor(options) {
             };
             try {
                 const saved=record.mediaFields ? record : {...record,pending:false};
-                await scanPeriod({username,month,now,saved,read,onHead,checkpoint,
+                await scanPeriod({username,month,now,saved,read,onHead,checkpoint,pageBudget:options.graphIntervalMs===0 ? 4 : 1,
                     archive:posts=>reports.archive(username,posts)});
             } catch (error) {
                 if (!error.scanMoved) {
                     // Successful pages are durable. Delay the failing profile so other dealers can proceed.
-                    const issue=error.metaCode===190 ? 'auth' : [4,17,32,613].includes(error.metaCode) || error.status===429 ? 'rate' :
+                    const issue=error.metaCode===190 ? 'auth' : [4,17,32,613,80002].includes(error.metaCode) || error.status===429 ? 'rate' :
                         [10,100,200].includes(error.metaCode) || error.status===422 ? 'profile' : 'retry';
                     if (issue==='auth') await checkedConnection(connection,page,true);
-                    await Scan.updateOne({_id:record._id,revision,pending:true},{$set:{issue,retryAt:new Date(Date.now()+3600000)}});
+                    if (issue==='rate') await deferRateLimit(connection,error);
+                    await Scan.updateOne({_id:record._id,revision,pending:true},{$set:{issue,retryAt:new Date(Date.now()+(error.retryDelayMs || 3600000))}});
                     throw error;
                 }
             }
