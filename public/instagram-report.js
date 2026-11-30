@@ -566,5 +566,27 @@ document.addEventListener('DOMContentLoaded', () => {
     };
     InstagramSalesImport.bind(load);
     el('retry').onclick=load;
-    Promise.resolve(window.CRMAuth?.ready).then(load);
+    const toggle=el('toggle');
+    let started=false;
+    function showReport(scroll) {
+        const open=location.hash==='#instagram';
+        panel.hidden=!open;
+        toggle.setAttribute('aria-expanded',String(open));
+        if(open && !started) {
+            started=true;
+            Promise.resolve(window.CRMAuth?.ready).then(load);
+        }
+        else if (open && data && Date.now()-refreshedAt>60000) load(true);
+        else scheduleRefresh();
+        if(open && scroll) toggle.scrollIntoView({block:'center'});
+    }
+    toggle.onclick=()=>{
+        const url=new URL(location.href);
+        url.hash=panel.hidden?'instagram':'';
+        history.pushState(null,'',url);
+        showReport(false);
+    };
+    window.addEventListener('hashchange',()=>showReport(true));
+    window.addEventListener('popstate',()=>showReport(true));
+    showReport(true);
 });
