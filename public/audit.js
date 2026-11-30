@@ -2,6 +2,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   await window.CRMAuth?.ready;
 
   const $ = id => document.getElementById(id);
+  if (!window.CRMAuth?.can('can_manage_users') || !$('audit-list')) return;
   const list = $('audit-list');
   const detailModal = new bootstrap.Modal($('audit-detail-modal'));
   const moduleLabels = {
@@ -115,5 +116,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   $('audit-refresh').addEventListener('click',()=>{metaLoaded=false;load()});
   $('audit-prev').addEventListener('click',()=>{if(page>1){page--;load();window.scrollTo({top:0,behavior:'smooth'})}});
   $('audit-next').addEventListener('click',()=>{if(page<pages){page++;load();window.scrollTo({top:0,behavior:'smooth'})}});
-  load();
+  let opened=false;
+  function openJournal(){if(opened)return;opened=true;load();}
+  window.addEventListener('crm:employee-section-change',e=>{if(e.detail.section==='journal')openJournal();});
+  if(!document.getElementById('employee-audit-section')||location.hash==='#journal')openJournal();
 });

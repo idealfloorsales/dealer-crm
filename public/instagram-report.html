@@ -1,4 +1,82 @@
-<!doctype html>
-<html lang="ru"><head><meta charset="utf-8"><title>Instagram дилеров</title>
-<script>location.replace('/' + location.search + '#instagram');</script>
-</head><body><a href="/#instagram">Instagram на главной</a></body></html>
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Instagram дилеров · IDEAL FLOOR CRM</title>
+    
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+    <link rel="stylesheet" href="style.css?v={{VER}}">
+    <link rel="stylesheet" href="instagram-home.css?v={{VER}}">
+    <link rel="stylesheet" href="motivation.css?v={{VER}}"> 
+    <link rel="icon" href="favicon.gif" type="image/gif">
+    <link rel="manifest" href="manifest.json">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="theme-color" content="#ffffff">
+    
+    
+    <script src="theme-init.js?v={{VER}}"></script>
+    <link id="crm-dark-theme-file" rel="stylesheet" href="dark-theme.css?v={{VER}}" media="screen">
+    <link rel="stylesheet" href="ui-consistency.css?v={{VER}}">
+<link rel="stylesheet" href="workspace-navigation.css?v={{VER}}"></head>
+<body class="app-workspace-page instagram-workspace-page"><nav class="navbar navbar-expand-lg navbar-light bg-white shadow-sm mb-4"></nav><main class="container-fluid app-page-shell"><a class="crm-workspace-back" href="/#dealer-directory"><i class="bi bi-arrow-left"></i> Дилеры</a><section class="app-page-hero"><div class="app-page-hero-copy"><div class="app-page-eyebrow">IDEAL FLOOR CRM · МАРКЕТИНГ</div><h1>Instagram дилеров</h1><p>Публикации, активность дилеров, зачёты и присутствие конкурентов.</p></div></section><section id="home-instagram" aria-labelledby="ig-heading">
+            <div class="ig-workspace">
+                <header class="ig-head">
+                    <div class="ig-heading"><i class="bi bi-instagram" aria-hidden="true"></i><h2 id="ig-heading">Обзор публикаций</h2></div>
+                    <div class="ig-head-actions">
+                        <label class="ig-month"><span class="ig-sr">Отчётный месяц</span><input class="form-control" id="ig-month" type="month"></label>
+                        <button id="ig-import-box" class="ig-action" type="button" aria-haspopup="dialog" hidden><i class="bi bi-file-earmark-arrow-up" aria-hidden="true"></i>Импорт продаж</button>
+                    </div>
+                </header>
+                <div id="ig-connection" class="ig-connection" role="status" hidden>
+                    <i class="bi bi-exclamation-circle" aria-hidden="true"></i>
+                    <div><strong id="ig-connection-title"></strong><small id="ig-connection-detail"></small></div>
+                    <button type="button" id="ig-connect" class="ig-action" hidden>Восстановить доступ</button>
+                    <span id="ig-page-picker" hidden><label class="ig-sr" for="ig-page">Страница Facebook</label><select id="ig-page" class="form-select"></select><button type="button" id="ig-page-apply" class="ig-action">Выбрать страницу</button></span>
+                </div>
+                <div id="ig-stories-status" class="ig-stories-status" hidden><strong>Сторис <span id="ig-stories-state"></span></strong><small id="ig-stories-note"></small></div>
+                <div class="ig-toolbar">
+                    <label>Город<select class="form-select" id="ig-city"></select></label>
+                    <label>Дилер<select class="form-select" id="ig-dealer"></select></label>
+                    <label>Показать в списке<select class="form-select" id="ig-focus"><option value="">Всех дилеров</option><option value="near">7 из 8 зачётов</option><option value="silent">Образцы без публикаций</option><option value="rising">Растёт доля конкурентов</option></select></label>
+                    <details class="ig-filters"><summary class="ig-action"><i class="bi bi-sliders2" aria-hidden="true"></i>Фильтры <span id="ig-filter-count"></span></summary>
+                        <div class="ig-filter-grid"><label>Сектор<select class="form-select" id="ig-sector"></select></label><label>Ответственный<select class="form-select" id="ig-manager"></select></label><label>Коллекция<select class="form-select" id="ig-collection"></select></label></div>
+                    </details>
+                </div>
+                <div id="ig-overview" hidden>
+                    <div class="ig-scope-head"><strong id="ig-scope-title"></strong><button class="ig-action" id="ig-batch" type="button"><i class="bi bi-arrow-repeat" aria-hidden="true"></i>Проверить месяц</button></div>
+                    <dl class="ig-totals">
+                        <div><dt>Получено публикаций</dt><dd id="ig-total-received">—</dd></div>
+                        <div class="ig-brand-total"><dt>Найдено с IDEAL FLOOR</dt><dd id="ig-total-own">—</dd></div>
+                        <div><dt>Зачётные дни страниц</dt><dd id="ig-total-credit">—</dd></div>
+                        <div><dt>Проверено страниц</dt><dd id="ig-total-pages">—</dd></div>
+                    </dl>
+                    <p id="ig-coverage-note" role="status"></p>
+                    <div class="ig-audit"><p id="ig-audit-accounts"></p><div class="ig-preview-scroll"><table><thead><tr><th>Формат</th><th>Получено</th><th>IDEAL FLOOR</th><th>Ещё не проверено</th><th>Проверено частично / недоступно</th></tr></thead><tbody id="ig-audit-rows"></tbody></table></div><p id="ig-audit-media"></p></div>
+                </div>
+            </div>
+            <div class="ig-list">
+                <div class="ig-list-head"><h3>Дилеры <span id="ig-count" class="dealer-visible-count">—</span></h3><span id="ig-list-scope"></span><button type="button" id="ig-clear-view" class="ig-text-action" hidden>Показать всех в выборке</button></div>
+                <div class="ig-column-head ig-columns" aria-hidden="true" hidden></div>
+                <p id="ig-status" class="cc-empty" role="status"></p><div id="ig-results"></div>
+                <button id="ig-retry" type="button" class="ig-action" hidden>Повторить загрузку</button>
+            </div>
+            <dialog id="ig-import-dialog" class="ig-dialog" aria-labelledby="ig-import-title">
+                <div class="ig-dialog-head"><div><i class="bi bi-file-earmark-spreadsheet" aria-hidden="true"></i><h3 id="ig-import-title">Импорт продаж по артикулам</h3></div><button type="button" class="ig-close" id="ig-import-close" aria-label="Закрыть"><i class="bi bi-x-lg" aria-hidden="true"></i></button></div>
+                <div class="ig-dialog-body">
+                    <p>Укажите дату, код дилера, артикул и объём в м². Повторная загрузка обновит продажу за эту дату.</p>
+                    <button type="button" class="ig-text-action" id="ig-template"><i class="bi bi-download" aria-hidden="true"></i> Скачать шаблон CSV</button>
+                    <label id="ig-file-label" class="ig-file-zone"><i class="bi bi-upload" aria-hidden="true"></i><strong id="ig-file-name">Выбрать файл</strong><small id="ig-file-hint">CSV в UTF-8 · разделитель «;»</small><input type="file" id="ig-file" accept=".csv,text/csv" aria-label="Выбрать файл продаж"></label>
+                    <div id="ig-preview" hidden><strong id="ig-preview-title"></strong><div class="ig-preview-scroll"><table><thead><tr><th>Дата</th><th>Дилер</th><th>Артикул</th><th>м²</th></tr></thead><tbody id="ig-preview-rows"></tbody></table></div></div>
+                    <p role="status" id="ig-import-status"></p>
+                </div>
+                <div class="ig-dialog-footer"><button id="ig-import-cancel" type="button" class="ig-action">Закрыть</button><button class="ig-action ig-primary" id="ig-import" type="button" disabled>Загрузить продажи</button></div>
+            </dialog>
+        </section></main><script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script><script src="permissions.js?v={{VER}}"></script><script src="ui-consistency.js?v={{VER}}"></script><script src="instagram-accounts.js?v={{VER}}"></script><script defer src="instagram-sales-import.js?v={{VER}}"></script><script defer src="instagram-report.js?v={{VER}}"></script></body></html>

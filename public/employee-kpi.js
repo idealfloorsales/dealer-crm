@@ -53,11 +53,22 @@ function mount(root,{employeeId='',embedded=false}={}){
  if(!admin)employee=String(CRMAuth.user.id||CRMAuth.user._id);void load();return {setEmployee(id){employee=id;void load();}};
 }
 (async()=>{if(window.CRMAuth?.ready)await CRMAuth.ready;if(!window.CRMAuth?.user)return;const admin=CRMAuth.can('can_manage_users');const main=document.querySelector('main');
- const topTabs=document.createElement('div');topTabs.className='employee-section-tabs';topTabs.setAttribute('aria-label','Разделы команды');topTabs.innerHTML='<button type="button" class="active" data-section="staff"><i class="bi bi-people"></i> Сотрудники</button>'+(admin?'<button type="button" data-section="templates"><i class="bi bi-file-earmark-text"></i> Шаблоны документов</button>':'')+'<button type="button" data-section="kpi"><i class="bi bi-bullseye"></i> KPI</button>';
- const staff=document.createElement('div');staff.id='employee-staff-section';staff.dataset.employeePage='staff';const hero=main.querySelector('.app-page-hero');while(hero.nextSibling)staff.appendChild(hero.nextSibling);main.append(topTabs,staff);if(admin){const templateSection=staff.querySelector('#employee-page-templates');if(templateSection){templateSection.dataset.employeePage='templates';main.appendChild(templateSection);}}
- const section=document.createElement('section');section.className='employee-kpi-page';section.dataset.employeePage='kpi';section.hidden=admin;const root=document.createElement('div');section.appendChild(root);main.appendChild(section);mount(root,{employeeId:admin?'':String(CRMAuth.user.id||CRMAuth.user._id)});
- topTabs.addEventListener('click',e=>{const b=e.target.closest('[data-section]');if(!b)return;main.querySelectorAll('[data-employee-page]').forEach(page=>page.hidden=page.dataset.employeePage!==b.dataset.section);topTabs.querySelectorAll('button').forEach(x=>{x.classList.toggle('active',x===b);x.setAttribute('aria-pressed',String(x===b));});window.dispatchEvent(new CustomEvent('crm:employee-section-change',{detail:{section:b.dataset.section}}));});
- if(!admin){staff.hidden=true;topTabs.querySelector('[data-section=staff]').hidden=true;topTabs.querySelector('[data-section=kpi]').classList.add('active');hero.querySelector('.app-page-actions').hidden=true;hero.querySelector('h1').textContent='Мой KPI';hero.querySelector('.app-page-hero-copy p').textContent='Назначенные цели на месяц, выполнение плана и ваши результаты.';}
+ const hero=main.querySelector('.app-page-hero');
+ const topTabs=document.createElement('div');topTabs.className='employee-section-tabs crm-workspace-tabs';topTabs.setAttribute('aria-label','Разделы сотрудников');
+ const staff=main.querySelector('#employee-page-directory');staff.dataset.employeePage='staff';
+ const templateSection=main.querySelector('#employee-page-templates');
+ const management=main.querySelector('#employee-management-section');
+ if(admin&&templateSection&&management){delete templateSection.dataset.employeePage;templateSection.hidden=false;management.querySelector('#team-document-slot').append(templateSection);}
+ const section=document.createElement('section');section.className='employee-kpi-page';section.dataset.employeePage='kpi';section.hidden=true;const root=document.createElement('div');section.append(root);main.append(section);
+ const sections=admin?[['staff','people','Команда'],['kpi','bullseye','KPI'],['activity','activity','Активность'],['journal','clock-history','Журнал'],['management','shield-lock','Управление']]:[['kpi','bullseye','Мой KPI']];
+ for(const [id,icon,label] of sections){const b=document.createElement('button');b.type='button';b.dataset.section=id;b.innerHTML='<i class="bi bi-'+icon+'" aria-hidden="true"></i><span>'+label+'</span>';topTabs.append(b);}
+ hero.after(topTabs);
+ if(!admin){for(const p of main.querySelectorAll('[data-employee-page]'))if(p!==section)p.remove();hero.querySelector('h1').textContent='Мой KPI';hero.querySelector('.app-page-hero-copy p').textContent='Назначенные цели на месяц, выполнение плана и ваши результаты.';}
+ let mounted=false;
+ function activate(id){if(!sections.some(s=>s[0]===id))id=sections[0][0];main.querySelectorAll('[data-employee-page]').forEach(p=>p.hidden=p.dataset.employeePage!==id);topTabs.querySelectorAll('button').forEach(b=>{b.classList.toggle('active',b.dataset.section===id);b.setAttribute('aria-pressed',String(b.dataset.section===id));});hero.querySelector('.app-page-actions').hidden=!admin||id!=='staff';if(id==='kpi'&&!mounted){mounted=true;mount(root,{employeeId:admin?'':String(CRMAuth.user.id||CRMAuth.user._id)});}if(location.hash!=='#'+id)history.replaceState(null,'','#'+id);window.dispatchEvent(new CustomEvent('crm:employee-section-change',{detail:{section:id}}));}
+ topTabs.addEventListener('click',e=>{const b=e.target.closest('[data-section]');if(b)activate(b.dataset.section);});
+ window.addEventListener('hashchange',()=>activate(location.hash.slice(1)));
+ activate(location.hash.slice(1)==='templates'?'management':location.hash.slice(1));
  const profileButton=document.querySelector('[data-bs-target="#employee-kpi"]');let profile=null;profileButton?.addEventListener('shown.bs.tab',()=>{const id=document.getElementById('u_id').value,root=document.getElementById('employee-kpi-content');if(!id){if(profile)profile.setEmployee('');else root.textContent='Сначала сохраните сотрудника.';return;}if(!profile)profile=mount(root,{employeeId:id,embedded:true});else profile.setEmployee(id);});
 })();
 })();

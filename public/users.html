@@ -140,7 +140,7 @@
     <link id="crm-dark-theme-file" rel="stylesheet" href="dark-theme.css?v={{VER}}" media="screen">
     <link rel="stylesheet" href="ui-consistency.css?v={{VER}}">
     <link rel="stylesheet" href="document-template-editor.css?v={{VER}}">
-</head>
+<link rel="stylesheet" href="audit.css?v={{VER}}"><link rel="stylesheet" href="workspace-navigation.css?v={{VER}}"></head>
 <body class="app-workspace-page users-page">
 <nav class="navbar navbar-expand-lg navbar-light bg-white shadow-sm mb-4"></nav>
 
@@ -251,7 +251,65 @@
             </div>
         </div>
     </section>
-</main>
+<section id="employee-activity-section" data-employee-page="activity" hidden><div class="crm-section-heading"><div><h2>Активность команды</h2><p>Работа в CRM, последнее посещение и история действий сотрудника.</p></div></div><div class="crm-team-summary" id="team-presence-summary"></div><div class="crm-team-grid" id="team-presence-list"></div></section><section id="employee-audit-section" class="audit-shell" data-employee-page="journal" hidden>
+    <div class="crm-section-heading"><div><h2>Журнал действий</h2><p>История изменений в CRM и результаты операций.</p></div><button type="button" id="audit-refresh" class="audit-refresh"><i class="bi bi-arrow-clockwise"></i> Обновить</button></div>
+
+    <section class="audit-kpis">
+      <article><span><i class="bi bi-list-check"></i></span><div><small>По фильтру</small><strong id="audit-kpi-total">—</strong><em>действий</em></div></article>
+      <article><span><i class="bi bi-clock-history"></i></span><div><small>За 24 часа</small><strong id="audit-kpi-day">—</strong><em>действий</em></div></article>
+      <article class="is-risk"><span><i class="bi bi-exclamation-triangle"></i></span><div><small>Ошибки за 24 часа</small><strong id="audit-kpi-failed">—</strong><em>операций</em></div></article>
+      <article><span><i class="bi bi-people"></i></span><div><small>Сотрудники</small><strong id="audit-kpi-users">—</strong><em>в журнале</em></div></article>
+    </section>
+
+    <section class="audit-toolbar">
+      <div class="audit-search">
+        <i class="bi bi-search"></i>
+        <input id="audit-search" type="search" placeholder="Дилер, сотрудник, товар, действие…">
+        <button id="audit-search-clear" type="button" hidden><i class="bi bi-x-lg"></i></button>
+      </div>
+      <div class="audit-filters">
+        <label><span>Раздел</span><select id="audit-module" class="form-select"><option value="all">Все разделы</option></select></label>
+        <label><span>Действие</span><select id="audit-action" class="form-select">
+          <option value="all">Все действия</option>
+          <option value="create">Добавление</option>
+          <option value="update">Изменение</option>
+          <option value="delete">Удаление</option>
+          <option value="execute">Операция</option>
+        </select></label>
+        <label><span>Сотрудник</span><select id="audit-actor" class="form-select"><option value="">Все сотрудники</option></select></label>
+        <label><span>Результат</span><select id="audit-success" class="form-select">
+          <option value="">Все</option><option value="true">Успешно</option><option value="false">Ошибка</option>
+        </select></label>
+        <label><span>С даты</span><input id="audit-from" type="date" class="form-control"></label>
+        <label><span>По дату</span><input id="audit-to" type="date" class="form-control"></label>
+      </div>
+      <div class="audit-toolbar-foot">
+        <span id="audit-summary">Загрузка…</span>
+        <button id="audit-reset" type="button"><i class="bi bi-arrow-counterclockwise"></i>Сбросить</button>
+      </div>
+    </section>
+
+    <section class="audit-list-shell">
+      <div class="audit-table-head"><span>Когда</span><span>Сотрудник</span><span>Действие</span><span>Раздел</span><span>Объект / изменения</span><span>Статус</span></div>
+      <div id="audit-list"><div class="audit-empty"><span class="spinner-border spinner-border-sm"></span>Загрузка журнала…</div></div>
+    </section>
+
+    <div class="audit-pagination">
+      <button id="audit-prev" type="button"><i class="bi bi-chevron-left"></i></button>
+      <span id="audit-page-label">1 / 1</span>
+      <button id="audit-next" type="button"><i class="bi bi-chevron-right"></i></button>
+    </div>
+  </section><section id="employee-management-section" data-employee-page="management" hidden><div class="crm-section-heading"><div><h2>Управление</h2><p>Учётные записи, роли, рабочие зоны и шаблоны документов.</p></div><button class="team-primary" type="button" onclick="openUserModal()"><i class="bi bi-person-plus"></i> Добавить сотрудника</button></div><div class="crm-management-list" id="team-access-list"></div><div id="team-document-slot"></div></section></main><div class="modal fade" id="audit-detail-modal" tabindex="-1">
+    <div class="modal-dialog modal-xl modal-dialog-scrollable modal-dialog-centered">
+      <div class="modal-content audit-detail-modal">
+        <div class="modal-header">
+          <div><small>ПОЛНАЯ ИСТОРИЯ ОПЕРАЦИИ</small><h5 id="audit-detail-title">Действие</h5></div>
+          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body" id="audit-detail-body"></div>
+      </div>
+    </div>
+  </div>
 
 <div class="modal fade employee-profile-modal" id="userModal" tabindex="-1" data-bs-backdrop="static">
     <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
@@ -556,7 +614,17 @@
         ].join(' ').toLowerCase();
     }
 
+    function renderTeamWorkspaces(){
+        const presence=document.getElementById('team-presence-list'), access=document.getElementById('team-access-list'), summary=document.getElementById('team-presence-summary');
+        if(!presence||!access||!summary)return;
+        const online=u=>u.isOnline===true && u.lastSeenAt && Date.now()-new Date(u.lastSeenAt).getTime()<=120000;
+        const active=allUsers.filter(online).length;
+        summary.innerHTML='<div><small>Сотрудники</small><strong>'+allUsers.length+'</strong></div><div><small>Сейчас онлайн</small><strong>'+active+'</strong></div><div><small>Офлайн</small><strong>'+(allUsers.length-active)+'</strong></div>';
+        const make=(root,type)=>{root.replaceChildren();if(!allUsers.length){root.textContent='Нет сотрудников';return;}for(const user of allUsers){const card=document.createElement('article');card.className='crm-team-person';const title=document.createElement('strong');title.textContent=user.fullName||user.username||'Сотрудник';const meta=document.createElement('small');meta.textContent=[user.position||roleNames[user.role],user.officeCity].filter(Boolean).join(' · ');const info=document.createElement('div');info.innerHTML=type==='activity'?presenceHtml(user):employmentBadge(user);const button=document.createElement('button');button.type='button';button.className='team-secondary';button.textContent=type==='activity'?'История действий':'Роли и доступы';button.addEventListener('click',()=>{editUser(String(user._id));const target=type==='activity'?'#employee-activity':'#employee-access';bootstrap.Tab.getOrCreateInstance(document.querySelector('[data-bs-target="'+target+'"]')).show();});card.append(title,meta,info,button);root.append(card);}};
+        make(presence,'activity');make(access,'access');
+    }
     function render(){
+        renderTeamWorkspaces();
         const term=String(searchInput.value||'').trim().toLowerCase();
         const filtered=allUsers.filter(function(user){return !term||searchable(user).includes(term);});
         document.getElementById('no-users-msg').hidden=filtered.length>0;
@@ -796,5 +864,5 @@
 <script src="employee-kpi.js?v={{VER}}"></script>
 <script src="telegram-client.js?v={{VER}}"></script>
 <script src="backups-client.js?v={{VER}}"></script>
-</body>
+<script defer src="audit.js?v={{VER}}"></script></body>
 </html>
