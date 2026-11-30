@@ -63,9 +63,12 @@ document.addEventListener('DOMContentLoaded', () => {
         const silent = samples.filter(p=>!productPosts.has(p.sku)).sort((a,b)=>order.compare(a.sku,b.sku));
         const rivals = posts.filter(p=>p.brands.length);
         const oldRivals = earlier.filter(p=>p.brands.length);
-        const known = row.coverage ? row.coverage.total>0 && row.coverage.checked===row.coverage.total :
+        const feedKnown = row.coverage ? row.coverage.total>0 && row.coverage.checked===row.coverage.total :
             posts.length>0 || (row.hasMonthCheck ?? (row.checked && monthFormat.format(new Date(row.checked))===data.month));
-        return {posts,earlier,own,productPosts,bySku,samples,silent,rivals,oldRivals,known,
+        const outstanding=posts.filter(p=>!p.ideal && p.visual?.status!=='no_match');
+        const queued=outstanding.filter(p=>p.visual?.status==='queued').length;
+        const known=feedKnown && !outstanding.length;
+        return {posts,earlier,own,productPosts,bySku,samples,silent,rivals,oldRivals,known,feedKnown,outstanding,queued,
             brands:groupPosts(rivals,p=>p.brands),previousBrands:groupPosts(oldRivals,p=>p.brands),
             credits:InstagramAccounts.credits(posts),daily:row.daily.filter(p=>inScope(p.sku))};
     }
@@ -103,12 +106,13 @@ document.addEventListener('DOMContentLoaded', () => {
         identity.append(shop,caption);
 
         const metrics = elem('span',null,'ig-metrics');
-        const pending = !row.username ? 'Нет профиля' : row.coverage?.pending ? 'Проверяется месяц' : 'История за месяц неполная';
+        const pending = !row.username ? 'Нет профиля' : row.coverage?.pending ? 'Проверяется месяц' :
+            !s.feedKnown ? 'История за месяц неполная' : s.queued ? 'Проверяются фото и видео' : 'Часть медиа не проверена';
         metrics.append(metric('IDEAL FLOOR',s.known || s.own.length ? s.own.length : null,words.posts[plurals.select(s.own.length)],
             s.known ? (s.own.length ? 'Последний · '+date(s.own[0].day) : '') : pending,'ig-own'));
         if (data.canMatrix) metrics.append(metric('Наши декоры',s.known || s.productPosts.size ? s.productPosts.size : null,'в постах',s.samples.length+' на витрине','ig-products'));
         if (data.canCompetitors) {
-            const known = (s.known || s.brands.size>0) && data.hasCompetitorBrands;
+            const known = (s.feedKnown || s.brands.size>0) && data.hasCompetitorBrands;
             metrics.append(metric('Конкуренты',known ? s.brands.size : null,words.brands[plurals.select(s.brands.size)],
                 known ? count(s.rivals.length,'posts') : '', 'ig-rivals'));
         }
@@ -141,7 +145,8 @@ document.addEventListener('DOMContentLoaded', () => {
             link.append(' ',icon('box-arrow-up-right'));
         }
         line.append(time,link);
-        if (detail) line.append(elem('small',detail));
+        const proof=post.visual?.status==='matched' ? InstagramAccounts.visualLabel(post.visual) : '';
+        if (detail || proof) line.append(elem('small',[proof,detail].filter(Boolean).join(' · ')));
         return line;
     }
     function disclosure(title,total,children,cls='ig-disclosure') {
@@ -189,7 +194,7 @@ document.addEventListener('DOMContentLoaded', () => {
         ranking(block,s.productPosts,sku=>{
             const p=s.bySku.get(sku);
             return {name:p?.name || sku,meta:[sku,p?.collection,!onShelf.has(sku) && 'Нет отметки на витрине'].filter(Boolean).join(' · '),
-                evidence:post=>post.namedSkus?.includes(sku) ? 'По названию и бренду' : 'По артикулу'};
+                evidence:post=>post.visualSku===sku ? '' : post.namedSkus?.includes(sku) ? 'По названию и бренду' : 'По артикулу'};
         });
         if (s.silent.length) {
             const tiles=elem('ul',null,'ig-samples');
@@ -215,7 +220,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const p=elem('p','Посты с упоминанием конкурентов · ');
             p.append(elem('strong',s.rivals.length+' из '+s.posts.length));
             block.append(p);
-        } else block.append(elem('p',s.known ? 'В собранных подписях за месяц упоминаний нет.' : 'За этот месяц пока нет данных.'));
+        } else block.append(elem('p',s.feedKnown ? 'В собранных подписях за месяц упоминаний нет.' : 'За этот месяц пока нет данных.'));
         ranking(block,s.brands,brand=>({name:brand,
             meta:s.earlier.length ? 'В прошлом месяце · '+count(s.previousBrands.get(brand)?.length || 0,'posts') : ''}));
         const previousOnly=new Map([...s.previousBrands].filter(([brand])=>!s.brands.has(brand)));
@@ -232,9 +237,10 @@ document.addEventListener('DOMContentLoaded', () => {
         const label=elem('small');
         label.setAttribute('role','status');
         const c=row.coverage;
-        const info=c.pending ? 'Идёт проверка' : s.known ? 'Проверено '+checkedDate.format(new Date(c.asOf)) :
+        const info=c.pending ? 'Идёт проверка' : s.feedKnown ? 'Лента проверена '+checkedDate.format(new Date(c.asOf)) :
             'Период проверен у '+c.checked+' из '+c.total+' страниц';
         label.textContent='Получено за месяц · '+count(s.posts.length,'posts')+' · '+info;
+        if (s.queued) label.textContent+=' · В очереди на распознавание: '+s.queued;
         wrap.append(label);
         if (!c.total || el('month').value>monthFormat.format(new Date())) return wrap;
         const button=elem('button',c.pending ? 'Обновить результат' : 'Перепроверить месяц','ig-check');
@@ -266,9 +272,11 @@ document.addEventListener('DOMContentLoaded', () => {
         if (panels.childElementCount) body.append(panels);
 
         if (!el('decor').value && !el('collection').value) {
-            const other=s.posts.filter(post=>!post.ideal);
+            const other=s.posts.filter(post=>!post.ideal && post.visual?.status==='no_match');
             if (other.length) body.append(disclosure('Без совпадения с IDEAL FLOOR',other.length,
-                other.map(post=>source(post,post.brands.length ? post.brands.join(', ') : 'Бренд и декор не распознаны в подписи'))));
+                other.map(post=>source(post,post.brands.length ? post.brands.join(', ') : InstagramAccounts.visualLabel(post.visual)))));
+            if (s.outstanding.length) body.append(disclosure('Ожидают проверки или проверены частично',s.outstanding.length,
+                s.outstanding.map(post=>source(post,InstagramAccounts.visualLabel(post.visual)))));
         }
         const engaged=s.own.filter(p=>p.interactions!=null).sort((a,b)=>b.interactions-a.interactions);
         if (engaged.length) body.append(disclosure('Отклик на наши посты',engaged.length,engaged.map(p=>{
@@ -359,7 +367,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     function scheduleRefresh() {
         clearTimeout(refreshTimer);
-        if (!panel.hidden && !document.hidden && data?.rows.some(row=>row.coverage?.pending)) {
+        if (!panel.hidden && !document.hidden && data?.rows.some(row=>row.coverage?.pending || row.posts.some(p=>!p.ideal && p.day.startsWith(data.month) && p.visual?.status==='queued'))) {
             refreshTimer=setTimeout(()=>load(true),45000);
         }
     }

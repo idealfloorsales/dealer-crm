@@ -2,6 +2,7 @@
 
 const {handle} = require('../public/instagram-accounts');
 const monthFormat = new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Almaty',year:'numeric',month:'2-digit'});
+const zoneOffset = new Intl.DateTimeFormat('en',{timeZone:'Asia/Almaty',timeZoneName:'longOffset'});
 const localMonth = date => monthFormat.format(date);
 const PAGE_SIZE = 50;
 const PAGES_PER_PASS = 4;
@@ -11,6 +12,12 @@ function offsetMonth(month,offset) {
     const date = new Date(month+'-01T12:00:00Z');
     date.setUTCMonth(date.getUTCMonth()+offset);
     return date.toISOString().slice(0,7);
+}
+
+function monthStart(month) {
+    const day=month+'-01';
+    const offset=zoneOffset.formatToParts(new Date(day+'T00:00:00Z')).find(p=>p.type==='timeZoneName').value.slice(3);
+    return new Date(day+'T00:00:00'+offset);
 }
 
 function brandInCaption(caption) {
@@ -27,6 +34,50 @@ function fieldsFor(username,after,since,until) {
     const cursor=after ? '.after('+after+')' : '';
     return 'business_discovery.username('+username+'){username,followers_count,media_count,media.limit('+PAGE_SIZE+')'+
         period+cursor+'{id,caption,media_type,permalink,timestamp,like_count,comments_count}}';
+}
+
+// A Graph version or account may allow the post, but deny its carousel edge
+// or media locators. A media permission failure must never hide the post itself.
+function mediaReader(graphGet) {
+    let level=2;
+    const fields=['',',media_url,thumbnail_url',',media_url,thumbnail_url,children.limit(20){media_type,media_url,thumbnail_url}'];
+    return async base=>{
+        for (let i=level;i>=0;i--) {
+            try {
+                const result=await graphGet(base.slice(0,-2)+fields[i]+'}}');
+                level=i;
+                return result;
+            } catch (error) {
+                const tooManyFields=error.metaCode===1 && /reduce the amount of data/i.test(error.message);
+                if (!i || (!tooManyFields && ![10,100,200].includes(error.metaCode))) throw error;
+            }
+        }
+    };
+}
+
+function cdnUrl(value) {
+    try {
+        const url = new URL(value);
+        if (url.protocol === 'https:' && !url.port && !url.username && !url.password &&
+            /\.(?:cdninstagram\.com|fbcdn\.net|fbsbx\.com)$/.test(url.hostname)) return url.href;
+    } catch (_) {}
+    return '';
+}
+
+function mediaInputs(item) {
+    const album = item.media_type === 'CAROUSEL_ALBUM';
+    const children = album && item.children?.data;
+    const hasSlides = Array.isArray(children) && children.length>0;
+    const media = hasSlides ? children.slice(0,20) : [item];
+    let incomplete = Boolean(album && (!hasSlides || children.length>20 || item.children?.paging?.next));
+    const assets = [];
+    for (const [n,entry] of media.entries()) {
+        const video = entry?.media_type === 'VIDEO';
+        const url = cdnUrl(entry?.media_url), thumbnail = cdnUrl(entry?.thumbnail_url);
+        if (!url && !thumbnail) { incomplete=true; continue; }
+        assets.push({url, thumbnail, video, slide:album ? n+1 : 0});
+    }
+    return {assets,incomplete};
 }
 
 function parsePage(result) {
@@ -46,6 +97,7 @@ function parsePage(result) {
         }
         const caption=String(item.caption || '');
         posts.set(String(item.id),{id:String(item.id),mediaType:String(item.media_type || ''),permalink:String(item.permalink || ''),
+            visualInput:mediaInputs(item),
             caption,timestamp,likeCount:Number.isFinite(item.like_count) ? item.like_count : null,
             commentsCount:Number.isFinite(item.comments_count) ? item.comments_count : null,textMatch:brandInCaption(caption)});
     }
@@ -59,8 +111,8 @@ function parsePage(result) {
 async function scanPeriod({username,month,saved,now,read,archive,checkpoint,onHead,pageBudget=PAGES_PER_PASS}) {
     let state=saved?.pending && saved.startedAt ? {...saved} :
         {startedAt:now,after:'',ranged:true,pending:true,skipped:0,checkedAt:saved?.checkedAt || null};
-    const start=+new Date(offsetMonth(month,-1)+'-01T00:00:00+05:00');
-    const end=Math.min(+new Date(state.startedAt),+new Date(offsetMonth(month,1)+'-01T00:00:00+05:00')-1);
+    const start=+monthStart(offsetMonth(month,-1));
+    const end=Math.min(+new Date(state.startedAt),+monthStart(offsetMonth(month,1))-1);
     await checkpoint(state);
     const seen=new Set(state.after ? [state.after] : []);
     let pages=0;
@@ -99,4 +151,4 @@ async function scanPeriod({username,month,saved,now,read,archive,checkpoint,onHe
     }
     return state;
 }
-module.exports={brandInCaption,fieldsFor,parsePage,scanPeriod,localMonth,offsetMonth,PREVIEW_SIZE};
+module.exports={brandInCaption,cdnUrl,mediaInputs,fieldsFor,mediaReader,parsePage,scanPeriod,localMonth,monthStart,offsetMonth,PREVIEW_SIZE};

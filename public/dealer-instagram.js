@@ -79,12 +79,10 @@
                 metricsEl.appendChild(box);
             });
             const checked = Number(snapshot.checkedMediaCount || 0);
-            const matched = Number(snapshot.textMatchCount || 0);
+            const matched = (snapshot.posts || []).filter(p=>p.ideal || p.textMatch).length;
             matchEl.hidden = false;
             matchEl.className = 'dealer-instagram-match' + (matched ? ' has-match' : '');
-            matchEl.textContent = matched
-                ? 'В подписях найдено ' + number(matched) + ' текстовых совпадений с IDEAL FLOOR среди ' + number(checked) + ' последних публикаций.'
-                : 'Текстовых упоминаний IDEAL FLOOR в подписях последних ' + number(checked) + ' публикаций не найдено.';
+            matchEl.textContent = 'Последние публикации в карточке · '+number(checked)+' · С продукцией IDEAL FLOOR · '+number(matched);
             if (snapshot.fetchedAt) {
                 const updated = document.createElement('small');
                 updated.className = 'd-block text-muted mt-2';
@@ -98,13 +96,14 @@
             }
             posts.forEach(post => {
                 const card = document.createElement('article');
-                card.className = 'dealer-instagram-post' + (post.textMatch ? ' has-match' : '');
+                card.className = 'dealer-instagram-post' + (post.ideal || post.textMatch ? ' has-match' : '');
                 const head = document.createElement('div');
                 head.className = 'dealer-instagram-post-head';
                 const time = document.createElement('small');
                 time.textContent = dateText(post.timestamp);
                 const tag = document.createElement('span');
-                tag.textContent = post.textMatch ? 'Совпадение в подписи' : (post.mediaType === 'VIDEO' ? 'Видео / Reels' : 'Публикация');
+                tag.textContent = post.textMatch ? 'Бренд в подписи' : post.ideal && post.visual?.status!=='matched' ?
+                    'Артикул в подписи' : InstagramAccounts.visualLabel(post.visual);
                 head.append(time, tag);
                 const caption = document.createElement('p');
                 caption.textContent = post.caption || 'Без подписи';

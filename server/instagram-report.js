@@ -1,6 +1,6 @@
 'use strict';
 const {handle, handles: dealerHandles} = require('../public/instagram-accounts');
-const {brandInCaption, localMonth, offsetMonth} = require('./instagram-feed');
+const {brandInCaption, localMonth, monthStart, offsetMonth} = require('./instagram-feed');
 
 const localDate = new Intl.DateTimeFormat('sv-SE', {
     timeZone: 'Asia/Almaty', year: 'numeric', month: '2-digit', day: '2-digit'
@@ -80,6 +80,12 @@ function productDirectory(catalog) {
 }
 
 const previous = month => offsetMonth(month,-1);
+function publicVisual(post) {
+    const visual=post.visual;
+    if (!visual) return null;
+    if (visual.status!=='matched') return {status:visual.status};
+    return {status:'matched',method:visual.method,source:visual.source,slide:visual.slide || 0,seconds:visual.seconds};
+}
 function classify(posts, products, competitors, revealProducts=true) {
     return posts.filter(p => p.timestamp && Number.isFinite(+new Date(p.timestamp))).map(post => {
         const caption = normalize(post.caption);
@@ -91,7 +97,7 @@ function classify(posts, products, competitors, revealProducts=true) {
         });
         const codes = new Set(), names = new Set();
         for (const p of products) {
-            if (p.pattern?.test(prose)) codes.add(p.sku);
+            if (p.pattern?.test(prose) || (post.visual?.status==='matched' && post.visual.method==='sku' && post.visual.sku===p.sku)) codes.add(p.sku);
             else if (hasBrand && p.namePattern?.test(caption)) names.add(p.sku);
         }
         const namedSkus = [...names].filter(sku=>!codes.has(sku));
@@ -100,7 +106,9 @@ function classify(posts, products, competitors, revealProducts=true) {
         const interactions = [post.likeCount, post.commentsCount].every(Number.isFinite)
             ? post.likeCount + post.commentsCount : null;
         return { id: post.id, username: post.username, day: dayOf(post.timestamp), skus:revealProducts ? skus : [], namedSkus:revealProducts ? namedSkus : [],
-            brands, ideal:Boolean(hasBrand || skus.length),
+            brands, ideal:Boolean(hasBrand || skus.length || post.visual?.status==='matched'),
+            visual:publicVisual(post),
+            visualSku:revealProducts && post.visual?.status==='matched' && post.visual.method==='sku' ? post.visual.sku : undefined,
             interactions, url: /^https:\/\/(?:www\.)?instagram\.com\//i.test(post.permalink) ? post.permalink : '' };
     });
 }
@@ -108,10 +116,14 @@ function install(options) {
     const { mongoose, app, Dealer, Product, Sales, CompRef, Snapshot, Scan,
         getDealerFilter, getWorkingDealerFilter, hasPermission, requirePermission, syncDealer, getConnection } = options;
     const schema = new mongoose.Schema({ username: String, id: String, timestamp: Date, caption: String,
-        permalink: String, textMatch: Boolean, likeCount: Number, commentsCount: Number });
+        permalink: String, textMatch: Boolean, likeCount: Number, commentsCount: Number,
+        visual: {type:new mongoose.Schema({status:String,method:String,sku:String,source:String,slide:Number,seconds:Number,checkedAt:Date},{_id:false})},
+        visualInput:{type:mongoose.Schema.Types.Mixed,select:false},visualLease:{type:String,select:false},visualDue:{type:Date,select:false} });
     schema.index({ username: 1, id: 1 }, { unique: true });
     schema.index({ username: 1, timestamp: 1 });
+    schema.index({ visualDue:1, timestamp:-1 },{partialFilterExpression:{visualDue:{$type:'date'}}});
     const History = mongoose.model('InstagramPostHistory', schema);
+    const visualQueue=require('./instagram-visual-queue').install({History,Product,mongoose});
     const dailySchema = new mongoose.Schema({ dealer: String, day: String, sku: String, sqm: Number });
     dailySchema.index({ dealer: 1, day: 1, sku: 1 }, { unique: true });
     const Daily = mongoose.model('InstagramReportDailySales', dailySchema);
@@ -123,7 +135,10 @@ function install(options) {
                 caption: p.caption, permalink: p.permalink, textMatch: p.textMatch,
                 likeCount: p.likeCount, commentsCount: p.commentsCount } }, upsert: true } };
         });
-        if (writes.length) await History.bulkWrite(writes);
+        if (writes.length) {
+            await History.bulkWrite(writes);
+            await visualQueue.enqueue(username,posts);
+        }
     }
 
     // Advance even after an inaccessible profile; retry on the next rotation.
@@ -176,7 +191,7 @@ function install(options) {
             if (!dealer) return;
             for (const username of dealerHandles(dealer)) {
                 const recent = await Scan.exists({username,month,$or:[
-                    {pending:true},{pending:false,startedAt:{$gt:new Date(Date.now()-6*3600000)}}
+                    {pending:true},{pending:false,mediaFields:true,startedAt:{$gt:new Date(Date.now()-6*3600000)}}
                 ]});
                 if (!recent) await refresh(dealer,username,month);
             }
@@ -195,9 +210,7 @@ function install(options) {
             const canMatrix = ['can_view_products','can_view_report'].some(p => hasPermission(req,p));
             const canCompetitors = hasPermission(req,'can_view_competitors');
             const before = previous(month);
-            // Use a UTC midday anchor so month transitions cannot roll back a month.
-            const next = new Date(month + '-01T12:00:00Z');
-            next.setUTCMonth(next.getUTCMonth() + 1);
+            const next = offsetMonth(month,1);
             const [dealers, catalog, rivals] = await Promise.all([
                 Dealer.find(getWorkingDealerFilter(getDealerFilter(req))).select('dealer_id name city region_sector responsible instagram instagram_extra products').sort({name:1}).lean(),
                 Product.find({ product_type: { $ne: 'equipment' } }).select(canMatrix ? 'sku name collection is_archived' : 'sku name').lean(),
@@ -206,7 +219,7 @@ function install(options) {
             const handles = [...new Set(dealers.flatMap(dealerHandles))];
             const ids = dealers.map(d => String(d._id));
             const [posts, snapshots, sales, daily, scans] = await Promise.all([
-                History.find({ username: { $in: handles }, timestamp: { $gte: new Date(before+'-01T00:00:00+05:00'), $lt: new Date(next.toISOString().slice(0,7)+'-01T00:00:00+05:00') } }).lean(),
+                History.find({ username: { $in: handles }, timestamp: { $gte: monthStart(before), $lt: monthStart(next) } }).lean(),
                 Snapshot.find({username:{$in:handles}}).select('username fetchedAt').lean(),
                 canSales ? Sales.find({ dealerId:{$in:ids}, month, isCustom:{$ne:true} }).select('dealerId fact').lean() : [],
                 canSales ? Daily.find({ dealer:{$in:ids},day:{$gte:month+'-01',$lte:month+'-31'} }).lean() : [],
@@ -276,6 +289,14 @@ function install(options) {
             res.json({count:writes.length});
         } catch (_) { res.status(500).json({error:'Импорт прерван. Повторите загрузку того же файла.'}); }
     });
-    return { archive };
+    async function previewEvidence(username,ids) {
+        if (!ids.length) return new Map();
+        const [records,products]=await Promise.all([
+            History.find({username,id:{$in:ids}}).select('id timestamp caption textMatch visual').lean(),
+            Product.find({product_type:{$ne:'equipment'}}).select('sku name').lean()
+        ]);
+        return new Map(classify(records,productDirectory(products),[],false).map(post=>[post.id,{ideal:post.ideal,visual:post.visual}]));
+    }
+    return { archive,previewEvidence };
 }
 module.exports = { install, classify, matcher, previous, competitorDirectory, productDirectory };

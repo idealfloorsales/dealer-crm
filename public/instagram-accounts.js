@@ -25,8 +25,22 @@
         return new Set(posts.filter(p => p.ideal).map(p => p.username + '/' + p.day)).size;
     }
 
+    function visualLabel(v) {
+        if (v?.status==='matched') {
+            const mark={logo:'Фирменный логотип',lettering:'Надпись IDEAL FLOOR',sku:'Артикул из матрицы'}[v.method];
+            let where=v.source==='frame' ? 'кадр видео' : v.source==='cover' ? 'обложка видео' : 'фото';
+            if (v.source==='frame' && Number.isFinite(v.seconds)) {
+                const time=Math.round(v.seconds);
+                where+=' '+Math.floor(time/60)+':'+String(time%60).padStart(2,'0');
+            }
+            return [mark,where,v.slide ? 'слайд '+v.slide : ''].filter(Boolean).join(' · ');
+        }
+        return {queued:'Фото и видео в очереди',partial:'Проверена только доступная часть',unavailable:'Изображение недоступно для проверки',
+            no_match:'На проверенных фото и кадрах бренд не распознан'}[v?.status] || 'Фото и видео ещё не проверены';
+    }
+
     if (typeof module !== 'undefined' && module.exports) {
-        module.exports = {handle, handles, credits};
+        module.exports = {handle, handles, credits, visualLabel};
         return;
     }
     function addField(box, value) {
@@ -74,7 +88,7 @@
         const raw = inputs.map(input=>input.value.trim()).filter(Boolean);
         return {instagram:raw[0] || '',instagram_extra:raw.slice(1)};
     }
-    window.InstagramAccounts = {handle,handles,credits,fill,values};
+    window.InstagramAccounts = {handle,handles,credits,visualLabel,fill,values};
     document.addEventListener('DOMContentLoaded',()=>{
         for (const id of ['instagram','edit_instagram']) if (document.getElementById(id)) fields(id);
     });

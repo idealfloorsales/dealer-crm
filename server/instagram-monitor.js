@@ -2,7 +2,7 @@
 
 const crypto = require('crypto');
 const {handle, handles} = require('../public/instagram-accounts');
-const {fieldsFor, parsePage, scanPeriod, localMonth, PREVIEW_SIZE} = require('./instagram-feed');
+const {fieldsFor, mediaReader, parsePage, scanPeriod, localMonth, PREVIEW_SIZE} = require('./instagram-feed');
 
 function installInstagramMonitor(options) {
     const {
@@ -84,7 +84,7 @@ function installInstagramMonitor(options) {
 
     const scanSchema = new mongoose.Schema({
         username:String, month:String, dealerId:String, startedAt:Date, checkedAt:Date,
-        after:String, ranged:Boolean, pending:Boolean, skipped:Number, retryAt:Date, revision:{type:Number,default:0}
+        after:String, ranged:Boolean, pending:Boolean, skipped:Number, retryAt:Date, mediaFields:Boolean, revision:{type:Number,default:0}
     });
     scanSchema.index({username:1,month:1},{unique:true});
     scanSchema.index({pending:1,retryAt:1});
@@ -396,8 +396,13 @@ function installInstagramMonitor(options) {
 
     async function snapshotForClient(snapshot,month) {
         if (!snapshot) return null;
-        const scan=await Scan.findOne({username:snapshot.username,month}).select('checkedAt pending').lean();
-        return {...publicSnapshot(snapshot),periodCheckedAt:scan?.checkedAt || null,periodPending:Boolean(scan?.pending)};
+        const data=publicSnapshot(snapshot);
+        const [scan,evidence]=await Promise.all([
+            Scan.findOne({username:snapshot.username,month}).select('checkedAt pending').lean(),
+            reports.previewEvidence(snapshot.username,data.posts.map(p=>p.id))
+        ]);
+        for (const post of data.posts) Object.assign(post,evidence.get(post.id));
+        return {...data,periodCheckedAt:scan?.checkedAt || null,periodPending:Boolean(scan?.pending)};
     }
 
     const inFlight = new Map();
@@ -427,13 +432,13 @@ function installInstagramMonitor(options) {
             const checkpoint=async state=>{
                 const {after,ranged,pending,startedAt,checkedAt,skipped}=state;
                 const updated=await Scan.updateOne({_id:record._id,revision},{
-                    $set:{after,ranged,pending,startedAt,checkedAt,skipped,dealerId:String(dealer._id),retryAt:new Date(Date.now()+60000)},
+                    $set:{after,ranged,pending,startedAt,checkedAt,skipped,mediaFields:true,dealerId:String(dealer._id),retryAt:new Date(Date.now()+60000)},
                     $inc:{revision:1}
                 });
                 if (!updated.matchedCount) throw Object.assign(new Error('Проверка этой страницы уже обновилась.'),{scanMoved:true});
                 revision++;
             };
-            const read=fields=>graphGet(page.instagramUserId,token,{fields});
+            const read=mediaReader(fields=>graphGet(page.instagramUserId,token,{fields}));
             const onHead=async (batch,state)=>{
                 if (month!==localMonth(now)) return;
                 let head=batch;
@@ -443,7 +448,7 @@ function installInstagramMonitor(options) {
                 }
                 const {profile}=head;
                 const posts=head.posts.sort((a,b)=>b.timestamp-a.timestamp).slice(0,PREVIEW_SIZE);
-                if (head!==batch) await reports.archive(username,posts);
+                if (head!==batch) await reports.archive(username,posts.map(({visualInput,...post})=>post));
                 await Snapshot.updateOne({username},{
                     $set:{dealerId:String(dealer._id),followersCount:profile.followers_count ?? null,
                         mediaCount:profile.media_count ?? null,checkedMediaCount:posts.length,
@@ -451,7 +456,8 @@ function installInstagramMonitor(options) {
                 },{upsert:true});
             };
             try {
-                await scanPeriod({username,month,now,saved:record,read,onHead,checkpoint,
+                const saved=record.mediaFields ? record : {...record,pending:false};
+                await scanPeriod({username,month,now,saved,read,onHead,checkpoint,
                     archive:posts=>reports.archive(username,posts)});
             } catch (error) {
                 if (!error.scanMoved) {
