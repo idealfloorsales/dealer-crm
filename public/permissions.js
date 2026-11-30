@@ -278,7 +278,6 @@
         { path: '/', label: 'Дилеры', permission: 'can_view_dealers', icon: 'shop' },
         { path: '/map.html', label: 'Карта', permission: 'can_view_map', icon: 'geo-alt' },
         { path: '/products.html', label: 'Матрица', permission: 'can_view_products', icon: 'grid-3x3-gap' },
-        { path: '/instagram-report.html', label: 'Instagram дилеров', permission: 'can_view_dealers', icon: 'instagram', mobileOnly: true },
         { path: '/report.html', label: 'Выставленность', permission: 'can_view_report', icon: 'bar-chart' },
         { path: '/sales.html', label: 'Продажи', permission: 'can_view_sales', icon: 'graph-up-arrow' },
         { path: '/competitors.html', label: 'Конкуренты', permission: 'can_view_competitors', icon: 'globe2' },
@@ -287,7 +286,6 @@
         { path: '/workshop.html', label: 'Цех', permission: 'can_view_workshop', icon: 'tools' },
         { path: '/pricing.html', label: 'Цены', permission: 'can_view_pricing', icon: 'percent' },
         { path: '/users.html', label: 'Сотрудники', permission: 'can_view_kpi', icon: 'people' },
-        { path: '/audit.html', label: 'Журнал', permission: 'can_manage_users', icon: 'clock-history' }
     ];
 
     const MOBILE_PRIMARY_PATHS = ['/', '/map.html', '/sales.html', '/products.html'];
@@ -1206,7 +1204,10 @@
 
         document.addEventListener('click', event => {
             const anchor = event.target.closest?.('a[href]');
-            if (anchor) beginSeamlessNavigation(anchor, event);
+            if (anchor) {
+                try { const url = new URL(anchor.href, location.href); if (url.origin === location.origin && url.pathname === '/dealer.html' && url.searchParams.has('id') && !anchor.hasAttribute('download')) { anchor.target = '_blank'; anchor.rel = 'noopener noreferrer'; } } catch (_) {}
+                beginSeamlessNavigation(anchor, event);
+            }
         }, true);
 
         window.addEventListener('pageshow', () => {

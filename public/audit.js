@@ -2,6 +2,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   await window.CRMAuth?.ready;
 
   const $ = id => document.getElementById(id);
+  if (!window.CRMAuth?.can('can_manage_users') || !$('audit-list')) return;
   const list = $('audit-list');
   const detailModal = new bootstrap.Modal($('audit-detail-modal'));
   const moduleLabels = {
