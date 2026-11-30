@@ -105,8 +105,12 @@ function install({History,Product,mongoose,recognize=processMedia}) {
         finally { busy=false; }
     }
     async function poll() {
-        const processed=await tick();
-        setTimeout(poll,processed ? 1000 : 30000).unref();
+        const started=Date.now();
+        await tick();
+        // OCR shares a small CPU allocation with the web server. Rest for at
+        // least as long as the preceding batch, leaving capacity for CRM work.
+        // The saved frame cursor lets the next batch resume without skipping.
+        setTimeout(poll,Math.max(30000,Date.now()-started)).unref();
     }
     setTimeout(poll,10000).unref();
     return {enqueue,tick};
