@@ -1,6 +1,9 @@
 'use strict';
 
 const {brandInCaption,cdnUrl} = require('./instagram-feed');
+const VISUAL_REVISION=2;
+const FRAME_STEP=0.5;
+const FRAME_BATCH=6;
 
 async function download(value, maxBytes) {
     let url = cdnUrl(value);
@@ -72,7 +75,7 @@ async function inspector(codes) {
     let ocr;
     sharp.cache(false); sharp.concurrency(1);
     return {
-        async inspect(buffer) {
+        async inspect(buffer,{text=true}={}) {
             const {data,info}=await sharp(buffer,{limitInputPixels:30e6,failOn:'error'}).rotate()
                 .flatten({background:'#fff'}).resize({width:960,height:960,fit:'inside'}).greyscale()
                 .raw().toBuffer({resolveWithObject:true});
@@ -83,6 +86,7 @@ async function inspector(codes) {
                     .greyscale().raw().toBuffer({resolveWithObject:true});
                 if (await matchesLogo(view.data,view.info.width,view.info.height)) return {method:'logo'};
             }
+            if (!text) return null;
             if (!ocr) {
                 ocr=await createWorker('eng',1,{langPath:path.join(path.dirname(require.resolve('@tesseract.js-data/eng')),'4.0.0_best_int'),
                     cacheMethod:'none',errorHandler:()=>{}});
@@ -96,7 +100,7 @@ async function inspector(codes) {
     };
 }
 
-async function* frames(bytes, directory) {
+async function* frames(bytes, directory, {nextFrame=0,frameBudget=FRAME_BATCH}={}) {
     const {execFile} = require('node:child_process');
     const {promisify} = require('node:util');
     const {writeFile,unlink} = require('node:fs/promises');
@@ -112,35 +116,56 @@ async function* frames(bytes, directory) {
         if (!Number.isFinite(duration) || duration<=0) throw Error('unknown duration');
         const [n,d]=String(info.streams?.[0]?.avg_frame_rate || '').split('/').map(Number);
         const last=Math.max(0,duration-(n>0 && d>0 ? d/n : 0.15));
-        const times=[0,...[0.25,0.5,0.75,0.95].map(p=>Math.min(duration*p,last))];
-        for (const time of new Set(times.map(t=>t.toFixed(2)))) {
+        const frameCount=Math.ceil(last/FRAME_STEP)+1;
+        const start=Number.isSafeInteger(nextFrame) && nextFrame>=0 ? nextFrame : 0;
+        const stop=Math.min(frameCount,start+frameBudget);
+        for (let index=start;index<stop;index++) {
+            const time=Math.min(index*FRAME_STEP,last).toFixed(3);
             const {stdout}=await run('ffmpeg',['-nostdin','-loglevel','error',...input,'-threads','1','-ss',time,'-i',file,'-map','0:v:0',
                 '-vf','scale=w=800:h=800:force_original_aspect_ratio=decrease','-frames:v','1',
                 '-threads','1','-c:v','png','-f','image2pipe','pipe:1'],{encoding:'buffer',timeout:6000,maxBuffer:3*1024*1024});
             if (!stdout.length) throw Error('frame unavailable');
-            yield {buffer:stdout,seconds:Number(time)};
+            yield {buffer:stdout,seconds:Number(time),nextFrame:index+1,complete:index+1===frameCount};
         }
     } finally { await unlink(file).catch(()=>{}); }
 }
 
-async function analyze(input, inspect, directory, get=download, sample=frames) {
-    let examined=0, incomplete=input.incomplete;
-    for (const asset of input.assets) {
-        if (asset.video && asset.url) {
+async function analyze(input, inspect, directory, get=download, sample=frames, checkpoint=()=>{}) {
+    let examined=input.examined ? 1 : 0, incomplete=Boolean(input.incomplete);
+    const started=Date.now();
+    for (const [index,asset] of input.assets.entries()) {
+        let progress=asset.progress?.revision===VISUAL_REVISION ? {...asset.progress} : {revision:VISUAL_REVISION,nextFrame:0,textAt:-2};
+        const remaining=()=>({assets:[{...asset,progress},...input.assets.slice(index+1)],incomplete,examined:Boolean(examined)});
+        // A marked cover can establish a match without decoding the clip.
+        const still=asset.video ? (!progress.coverChecked && asset.thumbnail) : asset.url || asset.thumbnail;
+        if(still) {
             try {
-                for await (const frame of sample(await get(asset.url,24*1024*1024),directory)) {
-                    const found=await inspect(frame.buffer); examined++;
-                    if (found) return {status:'matched',...found,source:'frame',seconds:frame.seconds,slide:asset.slide};
-                }
-            } catch (_) { incomplete=true; }
-        } else if (asset.video) incomplete=true;
-        const still=asset.video ? asset.thumbnail : asset.url || asset.thumbnail;
-        if (still) {
-            try {
-                const found=await inspect(await get(still,8*1024*1024)); examined++;
-                if (found) return {status:'matched',...found,source:asset.video ? 'cover' : 'photo',slide:asset.slide};
-            } catch (_) { incomplete=true; }
+                const found=await inspect(await get(still,8*1024*1024));examined++;
+                if(found) return {status:'matched',...found,source:asset.video ? 'cover' : 'photo',slide:asset.slide};
+            } catch (_) {incomplete=true;}
+            progress.coverChecked=true;
         }
+        if(asset.video && asset.url) {
+            let lastFrame;
+            try {
+                const bytes=await get(asset.url,24*1024*1024);
+                for await(const frame of sample(bytes,directory,{nextFrame:progress.nextFrame})) {
+                    // Logo matching runs on every sampled frame. OCR also runs regularly
+                    // across the full duration, keeping each worker's CPU use bounded.
+                    const text=frame.seconds-progress.textAt>=2 || frame.complete===true;
+                    const found=await inspect(frame.buffer,{text});examined++;
+                    if(found) return {status:'matched',...found,source:'frame',seconds:frame.seconds,slide:asset.slide};
+                    if(text) progress.textAt=frame.seconds;
+                    if(Number.isSafeInteger(frame.nextFrame)) {
+                        progress.nextFrame=frame.nextFrame;
+                        checkpoint(remaining());
+                    }
+                    lastFrame=frame;
+                    if(frame.complete===false && Date.now()-started>=45000) return {status:'continuing',remaining:remaining()};
+                }
+                if(lastFrame?.complete===false) return {status:'continuing',remaining:remaining()};
+            } catch (_) {incomplete=true;}
+        } else if(asset.video) incomplete=true;
     }
     return {status:!examined ? 'unavailable' : incomplete ? 'partial' : 'no_match'};
 }
@@ -150,10 +175,10 @@ if (require.main===module) process.once('message',async ({input,codes,directory}
     let result={status:'unavailable'};
     try {
         recognizer=await inspector(codes);
-        result=await analyze(input,recognizer.inspect,directory);
+        result=await analyze(input,recognizer.inspect,directory,download,frames,remaining=>process.send({type:'checkpoint',remaining}));
     } finally {
         await recognizer?.close();
-        process.send(result,()=>process.disconnect());
+        process.send({type:'result',result},()=>process.disconnect());
     }
 });
-module.exports={analyze,inspector,readPrint,skuIndex};
+module.exports={analyze,inspector,readPrint,skuIndex,frames,VISUAL_REVISION,FRAME_STEP};

@@ -83,7 +83,7 @@ const previous = month => offsetMonth(month,-1);
 function publicVisual(post) {
     const visual=post.visual;
     if (!visual) return null;
-    if (visual.status!=='matched') return {status:visual.status};
+    if (visual.status!=='matched') return {status:visual.status,...(Number.isFinite(visual.checkedThrough) ? {checkedThrough:visual.checkedThrough} : {})};
     return {status:'matched',method:visual.method,source:visual.source,slide:visual.slide || 0,seconds:visual.seconds};
 }
 function classify(posts, products, competitors, revealProducts=true) {
@@ -117,7 +117,7 @@ function install(options) {
         getDealerFilter, getWorkingDealerFilter, hasPermission, requirePermission, syncDealer, getConnection, checkAccess, connectionStatus } = options;
     const schema = new mongoose.Schema({ username: String, id: String, timestamp: Date, caption: String,
         kind:String, permalink: String, textMatch: Boolean, likeCount: Number, commentsCount: Number,
-        visual: {type:new mongoose.Schema({status:String,method:String,sku:String,source:String,slide:Number,seconds:Number,checkedAt:Date},{_id:false})},
+        visual: {type:new mongoose.Schema({status:String,method:String,sku:String,source:String,slide:Number,seconds:Number,revision:Number,checkedThrough:Number,checkedAt:Date},{_id:false})},
         visualInput:{type:mongoose.Schema.Types.Mixed,select:false},visualLease:{type:String,select:false},visualDue:{type:Date,select:false} });
     schema.index({ username: 1, id: 1 }, { unique: true });
     schema.index({ username: 1, timestamp: 1 });

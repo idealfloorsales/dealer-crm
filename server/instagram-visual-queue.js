@@ -5,6 +5,7 @@ const {randomUUID} = require('node:crypto');
 const {mkdtemp,rm} = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
+const {VISUAL_REVISION,FRAME_STEP}=require('./instagram-visual');
 
 async function processMedia(input,codes) {
     const directory=await mkdtemp(path.join(os.tmpdir(),'crm-ig-'));
@@ -15,13 +16,19 @@ async function processMedia(input,codes) {
                 // Recognition only needs local packages and public CDN URLs.
                 env:{PATH:process.env.PATH,NODE_PATH:process.env.NODE_PATH,LANG:'C',OMP_NUM_THREADS:'1',VIPS_CONCURRENCY:'1'}
             });
-            let result;
+            try {os.setPriority(child.pid,os.constants.priority.PRIORITY_LOW);} catch (_) {}
+            let result,checkpoint;
             const timer=setTimeout(()=>child.kill('SIGKILL'),100000);
-            child.once('message',message=>{ result=message; });
+            child.on('message',message=>{
+                if(message.type==='checkpoint') checkpoint=message.remaining;
+                else result=message.type==='result' ? message.result : message;
+            });
             child.once('error',error=>{clearTimeout(timer);reject(error);});
             child.once('exit',()=>{
                 clearTimeout(timer);
-                if (result) resolve(result); else reject(Error('Recognition interrupted'));
+                if(result) resolve(result);
+                else if(checkpoint) resolve({status:'continuing',remaining:checkpoint});
+                else reject(Error('Recognition interrupted'));
             });
             child.send({input,codes,directory});
         });
@@ -33,9 +40,13 @@ async function checkBatch(input,codes,recognize) {
     const nextVideo=assets.findIndex(asset=>asset.video);
     const count=nextVideo===0 ? 1 : Math.min(3,nextVideo<0 ? assets.length : nextVideo);
     let result;
-    try { result=await recognize({assets:assets.slice(0,count),incomplete:false},codes); }
+    try { result=await recognize({assets:assets.slice(0,count),incomplete:false,examined:Boolean(input.examined)},codes); }
     catch (_) { result={status:'unavailable'}; }
     if (result.status==='matched') return {result};
+    if(result.status==='continuing' && result.remaining?.assets?.length) return {remaining:{
+        assets:[...result.remaining.assets,...assets.slice(count)],
+        incomplete:Boolean(input.incomplete || result.remaining.incomplete),examined:Boolean(input.examined || result.remaining.examined)
+    }};
     const examined=Boolean(input.examined || result.status!=='unavailable');
     const incomplete=Boolean(input.incomplete || result.status!=='no_match');
     if (count<assets.length) return {remaining:{assets:assets.slice(count),incomplete,examined}};
@@ -53,6 +64,7 @@ function install({History,Product,mongoose,recognize=processMedia}) {
             const eligible=[{'visual.status':{$exists:false}}];
             if (assets.length) eligible.push({'visual.status':'unavailable'},
                 {'visual.status':'partial','visual.checkedAt':{$lte:retryBefore}});
+            if(assets.some(asset=>asset.video)) eligible.push({'visual.status':'no_match','visual.revision':{$ne:VISUAL_REVISION}});
             const update=assets.length ? {$set:{visual:{status:'queued'},visualInput:{assets,incomplete},visualDue:now}} :
                 {$set:{visual:{status:'unavailable',checkedAt:now}}};
             writes.push({updateOne:{filter:{username,id:post.id,$or:eligible},update}});
@@ -69,7 +81,7 @@ function install({History,Product,mongoose,recognize=processMedia}) {
                 {sort:{visualDue:1,timestamp:-1},new:true}).select('+visualInput').lean();
             // Story media expires quickly. Check it before the historical post backlog.
             const due={visualDue:{$lte:new Date()}};
-            const job=await claim({...due,kind:'story'}) || await claim(due);
+            const job=await claim({...due,kind:'story'}) || await claim({...due,'visualInput.assets.0.progress.revision':VISUAL_REVISION}) || await claim(due);
             if (!job) return;
             if (Date.now()>=cachedUntil) {
                 skuCache=await Product.distinct('sku',{product_type:{$ne:'equipment'}});
@@ -77,9 +89,17 @@ function install({History,Product,mongoose,recognize=processMedia}) {
             }
             const {remaining,result}=await checkBatch(job.visualInput,skuCache,recognize);
             // Release processed URLs. Large albums resume at their next unseen slide.
-            const update=remaining ? {$set:{visualInput:remaining,visualDue:new Date()},$unset:{visualLease:1}} :
-                {$set:{visual:{...result,checkedAt:new Date()}},$unset:{visualInput:1,visualDue:1,visualLease:1}};
-            await History.updateOne({_id:job._id,visualLease:lease},update);
+            const progress=remaining?.assets[0]?.progress;
+            const update=remaining ? {
+                $set:{visualInput:remaining,visualDue:new Date(),visual:{status:'queued',revision:VISUAL_REVISION,
+                    checkedThrough:progress ? Math.max(0,(progress.nextFrame-1)*FRAME_STEP) : undefined}},
+                $unset:{visualLease:1}
+            } : {
+                $set:{visual:{...result,revision:VISUAL_REVISION,checkedAt:new Date()}},
+                $unset:{visualInput:1,visualDue:1,visualLease:1}
+            };
+            const saved=await History.updateOne({_id:job._id,visualLease:lease},update);
+            if(result && saved.modifiedCount) console.info('Instagram visual completed '+JSON.stringify({kind:job.kind || 'post',status:result.status,method:result.method || '',revision:VISUAL_REVISION}));
             return true;
         } catch (error) { console.warn('Instagram visual check interrupted',error.name); }
         finally { busy=false; }

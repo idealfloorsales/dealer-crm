@@ -119,3 +119,48 @@ test('finds the logo inside a reel with a blank cover and removes its temporary 
         assert.equal((await fs.readdir(dir)).includes('video.mp4'),false);
     } finally {await worker.close();await fs.rm(dir,{recursive:true,force:true});}
 });
+
+test('video chunks preserve their frame cursor and incomplete state until the last frame',async()=>{
+    const asset={url,video:true,slide:0};
+    const progress={revision:2,nextFrame:6,textAt:2};
+    const first=await checkBatch({assets:[asset,{url,video:false,slide:2}],incomplete:true},[],async()=>({status:'continuing',remaining:{assets:[{...asset,progress}],incomplete:false,examined:true}}));
+    assert.deepEqual(first.remaining.assets[0].progress,progress);
+    assert.equal(first.remaining.assets.length,2);assert.equal(first.remaining.incomplete,true);
+    const second=await checkBatch(first.remaining,[],async input=>{
+        assert.equal(input.assets[0].progress.nextFrame,6);
+        return {status:'no_match'};
+    });
+    assert.equal(second.remaining.assets[0].slide,2);
+    assert.deepEqual((await checkBatch(second.remaining,[],async()=>({status:'no_match'}))).result,{status:'partial'});
+});
+
+test('a brief logo between the old five sample points is found after resuming later chunks',async t=>{
+    try {await run('ffmpeg',['-version']);await run('ffprobe',['-version']);}
+    catch (_) {t.skip('ffmpeg and ffprobe are required for video');return;}
+    const dir=await fs.mkdtemp(path.join(os.tmpdir(),'ig-video-resume-'));
+    const worker=await inspector([]);
+    try {
+        const logo=await sharp(ink).resize(300).png().toBuffer();
+        const blank=await sharp({create:{width:640,height:420,channels:3,background:'#c6af98'}}).png().toBuffer();
+        const marked=await sharp(blank).composite([{input:logo,left:140,top:170}]).png().toBuffer();
+        for(let i=0;i<48;i++) await fs.writeFile(path.join(dir,'shot'+String(i).padStart(2,'0')+'.png'),i===42 ? marked : blank);
+        const clip=path.join(dir,'source.mp4');
+        await run('ffmpeg',['-loglevel','error','-framerate','4','-i',path.join(dir,'shot%02d.png'),'-threads','1','-c:v','libx264','-pix_fmt','yuv420p',clip],{timeout:15000});
+        const bytes=await fs.readFile(clip),get=async()=>bytes;
+        let input={assets:[{url,video:true,slide:0}]},result,passes=0;
+        do {
+            const outcome=await checkBatch(input,[],next=>analyze(next,worker.inspect,dir,get));
+            passes++;
+            if(outcome.result) result=outcome.result;
+            else {
+                assert.equal(outcome.remaining.assets[0].progress.nextFrame,passes*6);
+                assert.equal(outcome.remaining.examined,true);
+                input=JSON.parse(JSON.stringify(outcome.remaining));
+            }
+            assert.ok(passes<=5);
+        } while(!result);
+        assert.equal(passes,4);
+        assert.deepEqual(result,{status:'matched',method:'logo',source:'frame',seconds:10.5,slide:0});
+        assert.equal((await fs.readdir(dir)).includes('video.mp4'),false);
+    } finally {await worker.close();await fs.rm(dir,{recursive:true,force:true});}
+});

@@ -54,6 +54,10 @@
     }
 
     function visualLabel(v) {
+        if(v?.status==='queued' && Number.isFinite(v.checkedThrough)) {
+            const time=Math.floor(v.checkedThrough);
+            return 'Проверяются кадры · пройдено '+Math.floor(time/60)+':'+String(time%60).padStart(2,'0');
+        }
         if (v?.status==='matched') {
             const mark={logo:'Фирменный логотип',lettering:'Надпись IDEAL FLOOR',sku:'Артикул из матрицы'}[v.method];
             let where=v.source==='frame' ? 'кадр видео' : v.source==='cover' ? 'обложка видео' : 'фото';
