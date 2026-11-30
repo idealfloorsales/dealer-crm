@@ -1792,12 +1792,12 @@ document.addEventListener('DOMContentLoaded', () => {
             ].filter(Boolean).join(' ').toLowerCase();
 
             return visible &&
-                (!city || normalizedCity === city) &&
+                (!city || normalizedCity.toLocaleLowerCase('ru-RU') === city.toLocaleLowerCase('ru-RU')) &&
                 (!type || normalizedType === type) &&
                 (!responsible ||
                     (responsible === '__unassigned__' && !dealer.responsible) ||
                     (responsible !== '__unassigned__' && String(dealer.responsible || '') === String(responsible))) &&
-                (!sector || normalizedSector === sector) &&
+                (!sector || normalizedSector.toLocaleLowerCase('ru-RU') === sector.toLocaleLowerCase('ru-RU')) &&
                 (() => {
                     const scheme = dealer?.motivation_scheme;
                     const motivationId = String(scheme?._id || scheme?.id || scheme || '').trim();
@@ -3258,12 +3258,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 (motivationFilter !== '__with__' && motivationFilter !== '__without__' && motivationId === motivationFilter);
 
             return isVisible &&
-                (!city || normalizedCity === city) &&
+                (!city || normalizedCity.toLocaleLowerCase('ru-RU') === city.toLocaleLowerCase('ru-RU')) &&
                 (!type || normalizedType === type) &&
                 (!responsible ||
                     (responsible === '__unassigned__' && !d.responsible) ||
                     (responsible !== '__unassigned__' && String(d.responsible || '') === String(responsible))) &&
-                (!sector || normalizedSector === sector) &&
+                (!sector || normalizedSector.toLocaleLowerCase('ru-RU') === sector.toLocaleLowerCase('ru-RU')) &&
                 motivationMatches &&
                 (!window.CRMDelivery || CRMDelivery.matches(d.effectiveDelivery || d.delivery)) &&
                 (!search || searchable.includes(search));
@@ -3308,6 +3308,12 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             return String(a.dealer.dealer_id || '').localeCompare(String(b.dealer.dealer_id || ''), undefined, {numeric:true});
         });
+
+        window.CRMDealerScope = {
+            ids: new Set(filtered.map(({dealer})=>String(dealer.id))), city, sector, manager:responsible,
+            normalize:normalizeDisplayValue, search, otherFilters:Boolean(type || status || healthFilter || motivationFilter || dealerQuickFilter!=='all' || search)
+        };
+        document.dispatchEvent(new Event('crm:dealer-scope'));
 
         if (dealerVisibleCount) {
             dealerVisibleCount.textContent = filtered.length === baseFiltered.length

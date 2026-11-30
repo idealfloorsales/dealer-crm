@@ -43,6 +43,8 @@ function installInstagramMonitor(options) {
         selectedPageId: { type: String, default: '' },
         connectedBy: { type: String, default: '' },
         connectedAt: { type: Date, default: null },
+        authInvalidAt: Date,
+        accessCheckedAt: Date,
         userTokenExpiresAt: { type: Date, default: null }
     }, { timestamps: true, collection: 'instagram_monitor_connection' });
     const Connection = mongoose.models.InstagramMonitorConnection ||
@@ -84,7 +86,7 @@ function installInstagramMonitor(options) {
 
     const scanSchema = new mongoose.Schema({
         username:String, month:String, dealerId:String, startedAt:Date, checkedAt:Date,
-        after:String, ranged:Boolean, pending:Boolean, skipped:Number, retryAt:Date, mediaFields:Boolean, revision:{type:Number,default:0}
+        after:String, ranged:Boolean, pending:Boolean, skipped:Number, retryAt:Date, issue:String, mediaFields:Boolean, revision:{type:Number,default:0}
     });
     scanSchema.index({username:1,month:1},{unique:true});
     scanSchema.index({pending:1,retryAt:1});
@@ -191,6 +193,39 @@ function installInstagramMonitor(options) {
         return Connection.findOne({ key: 'primary' }).lean();
     }
 
+    function connectionStatus(connection) {
+        const page=connection?.pages?.find(p=>p.pageId===connection.selectedPageId);
+        const state=connection?.authInvalidAt ? 'reauthorize' : page?.instagramUserId && page.pageTokenEncrypted ? 'connected' :
+            connection?.pages?.some(p=>p.instagramUserId) ? 'select_page' : 'not_connected';
+        return {state,connected:state==='connected',account:page?.instagramUsername || '',connectedAt:connection?.connectedAt || null,
+            invalidAt:connection?.authInvalidAt || null};
+    }
+
+    async function checkedConnection(connection,page,invalid) {
+        // An in-flight request with old credentials must not invalidate a new login.
+        const key={_id:connection._id,connectedAt:connection.connectedAt,selectedPageId:page.pageId,
+            pages:{$elemMatch:{pageId:page.pageId,pageTokenEncrypted:page.pageTokenEncrypted}},authInvalidAt:null};
+        const now=new Date();
+        await Connection.updateOne(key,{$set:invalid ? {authInvalidAt:now,accessCheckedAt:now} : {accessCheckedAt:now}});
+    }
+    async function checkAccess(connection) {
+        if (connectionStatus(connection).state!=='connected') return false;
+        if (+new Date(connection.accessCheckedAt || 0)>Date.now()-3600000) return true;
+        const page=connection.pages.find(p=>p.pageId===connection.selectedPageId);
+        let token;
+        try {token=decryptToken(page.pageTokenEncrypted);}
+        catch (_) {await checkedConnection(connection,page,true);return false;}
+        try {await graphGet(page.instagramUserId,token,{fields:'id'});}
+        catch (error) {
+            if (error.metaCode!==190) throw error;
+            await checkedConnection(connection,page,true);
+            console.warn('Instagram access requires a new Meta login',190);
+            return false;
+        }
+        await checkedConnection(connection,page,false);
+        return true;
+    }
+
     function safePage(page) {
         return {
             id: page.pageId,
@@ -203,12 +238,7 @@ function installInstagramMonitor(options) {
     app.get('/api/integrations/instagram/status', requirePermission('can_view_dealers'), async (req, res) => {
         try {
             const connection = await getConnection();
-            const selected = connection?.pages?.find(page => page.pageId === connection.selectedPageId);
-            res.json({
-                connected: Boolean(selected?.instagramUserId && selected?.pageTokenEncrypted),
-                account: selected?.instagramUsername || '',
-                connectedAt: connection?.connectedAt || null
-            });
+            res.json(connectionStatus(connection));
         } catch (_) {
             res.status(503).json({ error: 'Не удалось проверить подключение Instagram' });
         }
@@ -222,7 +252,7 @@ function installInstagramMonitor(options) {
                 configured: configured(),
                 loginConfigConfigured: Boolean(loginConfigId()),
                 redirectUri: redirectUri(),
-                connected: Boolean(selected?.instagramUserId && selected?.pageTokenEncrypted),
+                ...connectionStatus(connection),
                 selectedPage: selected ? safePage(selected) : null,
                 pages: (connection?.pages || []).map(safePage),
                 connectedAt: connection?.connectedAt || null
@@ -281,19 +311,29 @@ function installInstagramMonitor(options) {
                 code
             });
             const shortToken = await requestJson(tokenUrl, { method: 'GET', headers: { Accept: 'application/json' } });
-            let userToken = shortToken.access_token;
-            let expiresIn = Number(shortToken.expires_in) || 3600;
-            try {
+            if (!shortToken.access_token) return fail('Meta не выдала доступ. Откройте подключение заново.');
+            let userToken=shortToken.access_token, expiresIn=Number(shortToken.expires_in);
+            if (!(expiresIn>86400)) {
+                try {
                 const longToken = await requestJson(graphUrl('oauth/access_token', {
                     grant_type: 'fb_exchange_token',
                     client_id: process.env.META_APP_ID,
                     client_secret: process.env.META_APP_SECRET,
                     fb_exchange_token: userToken
                 }), { method: 'GET', headers: { Accept: 'application/json' } });
-                if (longToken.access_token) userToken = longToken.access_token;
-                if (Number(longToken.expires_in)) expiresIn = Number(longToken.expires_in);
-            } catch (_) {
-                // The Page token is still requested and checked below; allow Meta's valid short token fallback.
+                    if (!longToken.access_token) throw Error('missing token');
+                    userToken=longToken.access_token;
+                    expiresIn=Number(longToken.expires_in);
+                } catch (_) {
+                    // Business Login may already issue a long-lived or non-expiring credential.
+                    const debug=await graphGet('debug_token',process.env.META_APP_ID+'|'+process.env.META_APP_SECRET,{input_token:userToken});
+                    const info=debug?.data;
+                    if (!info?.is_valid || String(info.app_id)!==String(process.env.META_APP_ID) || info.expires_at==null ||
+                        (Number(info.expires_at)!==0 && Number(info.expires_at)<Date.now()/1000+86400)) {
+                        return fail('Meta выдала только временный доступ. Повторите подключение для фоновой проверки дилеров.');
+                    }
+                    expiresIn=info.expires_at ? Number(info.expires_at)-Date.now()/1000 : 0;
+                }
             }
 
             const pageData = await graphGet('me/accounts', userToken, {
@@ -322,18 +362,24 @@ function installInstagramMonitor(options) {
                 });
             }
 
-            let selectedPageId = '';
             const usable = pages.filter(page => page.instagramUserId);
-            if (usable.length === 1) selectedPageId = usable[0].pageId;
+            if (!usable.length) return fail('Meta не вернула связанную профессиональную страницу Instagram. Выберите её при входе через Facebook.');
+            const prior=await Connection.findOne({key:'primary'}).select('selectedPageId').lean();
+            const selectedPageId=usable.find(p=>p.pageId===prior?.selectedPageId)?.pageId || (usable.length===1 ? usable[0].pageId : '');
             await Connection.findOneAndUpdate({ key: 'primary' }, {
                 $set: {
                     pages,
                     selectedPageId,
                     connectedBy: String(admin._id),
                     connectedAt: new Date(),
-                    userTokenExpiresAt: new Date(Date.now() + expiresIn * 1000)
+                    userTokenExpiresAt: expiresIn>0 ? new Date(Date.now()+expiresIn*1000) : null,
+                    authInvalidAt:null,accessCheckedAt:new Date()
                 }
             }, { upsert: true, new: true });
+            if (selectedPageId) {
+                console.info('Instagram connection restored');
+                reports.resumeAfterLogin().catch(error=>console.warn('Instagram resume failed',error.name));
+            }
             res.status(200).type('html').send(callbackPage({
                 status: 'ok',
                 pagesFound: usable.length,
@@ -351,11 +397,13 @@ function installInstagramMonitor(options) {
             const pageId = String(req.body?.pageId || '');
             const connection = await Connection.findOne({ key: 'primary' });
             if (!connection) return res.status(409).json({ error: 'Сначала подключите аккаунт Meta' });
+            if (connection.authInvalidAt) return res.status(409).json({error:'Подтвердите доступ через Meta'});
             const page = connection.pages.find(item => item.pageId === pageId && item.instagramUserId && item.pageTokenEncrypted);
             if (!page) return res.status(400).json({ error: 'У выбранной страницы нет подключённого профессионального Instagram' });
             connection.selectedPageId = page.pageId;
             connection.connectedAt = connection.connectedAt || new Date();
             await connection.save();
+            await reports.resumeAfterLogin();
             res.json({ ok: true, selectedPage: safePage(page) });
         } catch (_) {
             res.status(500).json({ error: 'Не удалось выбрать страницу Meta' });
@@ -411,6 +459,7 @@ function installInstagramMonitor(options) {
         if (inFlight.has(key)) return inFlight.get(key);
         const task = (async () => {
             const connection = await getConnection();
+            if (connection?.authInvalidAt) throw Object.assign(new Error('Meta отклонила доступ. Администратору CRM нужно войти через Meta повторно.'),{status:409,reauthorize:true});
             const page = connection?.pages?.find(item => item.pageId === connection.selectedPageId);
             if (!page?.instagramUserId || !page.pageTokenEncrypted) {
                 const error = new Error('Сначала администратор должен подключить профессиональный Instagram и выбрать связанную страницу Facebook.');
@@ -420,6 +469,7 @@ function installInstagramMonitor(options) {
             let token;
             try { token = decryptToken(page.pageTokenEncrypted); }
             catch (_) {
+                await checkedConnection(connection,page,true);
                 const error = new Error('Срок доступа к Instagram закончился. Администратору нужно подключить аккаунт заново.');
                 error.status = 409;
                 throw error;
@@ -432,7 +482,7 @@ function installInstagramMonitor(options) {
             const checkpoint=async state=>{
                 const {after,ranged,pending,startedAt,checkedAt,skipped}=state;
                 const updated=await Scan.updateOne({_id:record._id,revision},{
-                    $set:{after,ranged,pending,startedAt,checkedAt,skipped,mediaFields:true,dealerId:String(dealer._id),retryAt:new Date(Date.now()+60000)},
+                    $set:{after,ranged,pending,startedAt,checkedAt,skipped,issue:'',mediaFields:true,dealerId:String(dealer._id),retryAt:new Date(Date.now()+15000)},
                     $inc:{revision:1}
                 });
                 if (!updated.matchedCount) throw Object.assign(new Error('Проверка этой страницы уже обновилась.'),{scanMoved:true});
@@ -462,7 +512,10 @@ function installInstagramMonitor(options) {
             } catch (error) {
                 if (!error.scanMoved) {
                     // Successful pages are durable. Delay the failing profile so other dealers can proceed.
-                    await Scan.updateOne({_id:record._id,revision,pending:true},{$set:{retryAt:new Date(Date.now()+3600000)}});
+                    const issue=error.metaCode===190 ? 'auth' : [4,17,32,613].includes(error.metaCode) || error.status===429 ? 'rate' :
+                        [10,100,200].includes(error.metaCode) || error.status===422 ? 'profile' : 'retry';
+                    if (issue==='auth') await checkedConnection(connection,page,true);
+                    await Scan.updateOne({_id:record._id,revision,pending:true},{$set:{issue,retryAt:new Date(Date.now()+3600000)}});
                     throw error;
                 }
             }
@@ -474,7 +527,7 @@ function installInstagramMonitor(options) {
     }
 
     const reports = require('./instagram-report').install({
-        ...options, Snapshot, Scan, syncDealer, getConnection
+        ...options, Snapshot, Scan, syncDealer, getConnection, checkAccess, connectionStatus
     });
     const validMonth = month => /^20\d\d-(0[1-9]|1[0-2])$/.test(month) && month<=localMonth(new Date());
     app.post('/api/dealers/:id/instagram-monitor/check-month', requirePermission('can_view_dealers'),async (req,res)=>{
@@ -487,15 +540,8 @@ function installInstagramMonitor(options) {
             if (!usernames.length) return res.status(400).json({error:'У дилера не указана страница Instagram'});
             const connection=await getConnection();
             if (!connection?.selectedPageId) return res.status(409).json({error:'Сначала подключите Instagram к CRM'});
-            const now=new Date();
-            for (const username of usernames) {
-                const key={username,month};
-                await Scan.updateOne(key,{$setOnInsert:{...key,revision:0}},{upsert:true});
-                await Scan.updateOne({...key,pending:{$ne:true}},{
-                    $set:{dealerId:String(dealer._id),pending:true,after:'',ranged:true,skipped:0,startedAt:now,retryAt:now},$inc:{revision:1}
-                });
-            }
-            res.status(202).json({queued:usernames.length});
+            if (connection.authInvalidAt) return res.status(409).json({error:'Подтвердите доступ через Meta',state:'reauthorize'});
+            res.status(202).json({queued:await reports.queueDealers([dealer],month)});
         } catch (_) { res.status(503).json({error:'Не удалось поставить проверку в очередь. Повторите запрос.'}); }
     });
     app.post('/api/dealers/:id/instagram-monitor/sync', requirePermission('can_view_dealers'), async (req, res) => {

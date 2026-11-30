@@ -70,7 +70,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const known=feedKnown && !outstanding.length;
         return {posts,earlier,own,productPosts,bySku,samples,silent,rivals,oldRivals,known,feedKnown,outstanding,queued,
             brands:groupPosts(rivals,p=>p.brands),previousBrands:groupPosts(oldRivals,p=>p.brands),
-            credits:InstagramAccounts.credits(posts),daily:row.daily.filter(p=>inScope(p.sku))};
+            previousKnown:Boolean(row.previousCoverage?.total && row.previousCoverage.checked===row.previousCoverage.total),credits:InstagramAccounts.credits(posts),daily:row.daily.filter(p=>inScope(p.sku))};
     }
     function include(s,filtered) {
         if (filtered && !s.samples.length && !s.own.length && !s.daily.length) return false;
@@ -78,7 +78,7 @@ document.addEventListener('DOMContentLoaded', () => {
         switch (el('focus').value) {
             case 'silent': return s.known && s.silent.length>0;
             case 'near': return s.known && s.credits===7;
-            case 'rising': return s.earlier.length && s.posts.length && s.rivals.length/s.posts.length > s.oldRivals.length/s.earlier.length;
+            case 'rising': return s.feedKnown && s.previousKnown && s.earlier.length && s.posts.length && s.rivals.length/s.posts.length > s.oldRivals.length/s.earlier.length;
             default: return true;
         }
     }
@@ -106,7 +106,7 @@ document.addEventListener('DOMContentLoaded', () => {
         identity.append(shop,caption);
 
         const metrics = elem('span',null,'ig-metrics');
-        const pending = !row.username ? 'Нет профиля' : row.coverage?.pending ? 'Проверяется месяц' :
+        const pending = data.connection && !data.connection.connected ? 'Требуется доступ Meta' : !row.username ? 'Нет профиля' : row.coverage?.pending ? 'Проверяется месяц' :
             !s.feedKnown ? 'История за месяц неполная' : s.queued ? 'Проверяются фото и видео' : 'Часть медиа не проверена';
         metrics.append(metric('IDEAL FLOOR',s.known || s.own.length ? s.own.length : null,words.posts[plurals.select(s.own.length)],
             s.known ? (s.own.length ? 'Последний · '+date(s.own[0].day) : '') : pending,'ig-own'));
@@ -222,7 +222,7 @@ document.addEventListener('DOMContentLoaded', () => {
             block.append(p);
         } else block.append(elem('p',s.feedKnown ? 'В собранных подписях за месяц упоминаний нет.' : 'За этот месяц пока нет данных.'));
         ranking(block,s.brands,brand=>({name:brand,
-            meta:s.earlier.length ? 'В прошлом месяце · '+count(s.previousBrands.get(brand)?.length || 0,'posts') : ''}));
+            meta:s.previousKnown && s.earlier.length ? 'В прошлом месяце · '+count(s.previousBrands.get(brand)?.length || 0,'posts') : ''}));
         const previousOnly=new Map([...s.previousBrands].filter(([brand])=>!s.brands.has(brand)));
         if (previousOnly.size) {
             const items=document.createDocumentFragment();
@@ -237,12 +237,12 @@ document.addEventListener('DOMContentLoaded', () => {
         const label=elem('small');
         label.setAttribute('role','status');
         const c=row.coverage;
-        const info=c.pending ? 'Идёт проверка' : s.feedKnown ? 'Лента проверена '+checkedDate.format(new Date(c.asOf)) :
+        const info=data.connection && !data.connection.connected ? 'Загрузка приостановлена · требуется доступ Meta' : c.pending ? 'Идёт проверка' : s.feedKnown ? 'Лента проверена '+checkedDate.format(new Date(c.asOf)) :
             'Период проверен у '+c.checked+' из '+c.total+' страниц';
         label.textContent='Получено за месяц · '+count(s.posts.length,'posts')+' · '+info;
         if (s.queued) label.textContent+=' · В очереди на распознавание: '+s.queued;
         wrap.append(label);
-        if (!c.total || el('month').value>monthFormat.format(new Date())) return wrap;
+        if ((data.connection && !data.connection.connected) || !c.total || el('month').value>monthFormat.format(new Date())) return wrap;
         const button=elem('button',c.pending ? 'Обновить результат' : 'Перепроверить месяц','ig-check');
         button.type='button';
         button.onclick=async ()=>{
@@ -306,14 +306,113 @@ document.addEventListener('DOMContentLoaded', () => {
         return body;
     }
 
+    function normalizePlace(value) {
+        return window.CRMDealerScope?.normalize?.(value) || String(value || '').trim().replace(/\s+/g,' ');
+    }
+    function placeKey(value) {return normalizePlace(value).toLocaleLowerCase('ru');}
+    function applyMainScope() {
+        const scope=window.CRMDealerScope;
+        if (!scope) return;
+        for (const f of dealerFields) el(f).value=placeKey(scope[f]);
+    }
+    function geographicRows(withDealer=true) {
+        return data.rows.filter(row=>(!window.CRMDealerScope || window.CRMDealerScope.ids.has(String(row.id))) &&
+            dealerFields.every(k=>!el(k).value || placeKey(row[k])===el(k).value) &&
+            (!withDealer || !el('dealer').value || row.id===el('dealer').value));
+    }
+    function renderOverview(rows) {
+        el('overview').hidden=false;
+        const accounts=new Map(), posts=new Map();
+        for (const row of rows) {
+            for (const account of row.coverage?.accounts || []) accounts.set(account.username,account);
+            for (const post of row.posts) if (post.day.startsWith(data.month)) posts.set(post.username+'/'+post.id,post);
+        }
+        const checked=[...accounts.values()].filter(a=>a.checked).length;
+        const known=accounts.size>0 && checked===accounts.size;
+        const own=[...posts.values()].filter(p=>p.ideal);
+        const visualPending=[...posts.values()].some(p=>!p.ideal && p.visual?.status!=='no_match');
+        const number=(n,complete)=>n ? (complete?'':'≥ ')+fmt(n) : complete?'0':'—';
+        el('total-received').textContent=number(posts.size,known);
+        el('total-own').textContent=number(own.length,known&&!visualPending);
+        el('total-credit').textContent=number(InstagramAccounts.credits(own),known&&!visualPending);
+        el('total-pages').textContent=checked+' / '+accounts.size;
+        el('scope-title').textContent=(el('city').selectedOptions[0]?.textContent || 'Все города')+' · '+rows.length+' дилеров';
+        el('coverage-note').textContent= !accounts.size ? 'В этой выборке нет страниц Instagram.' :
+            data.connection?.connected===false ? 'Загрузка приостановлена. Показаны сохранённые данные. Итог месяца будет доступен после восстановления доступа Meta и проверки страниц.' :
+            !known ? 'Проверка месяца завершена не у всех страниц. Показаны найденные публикации, итог уточняется.' :
+            visualPending ? 'Ленты загружены. Часть фото и видео ожидает распознавания или недоступна для проверки.' : 'Ленты проверены. Зачёт — одна публикация IDEAL FLOOR за день на каждой странице.';
+        el('batch').disabled=!accounts.size || data.connection?.connected===false;
+        renderConnection();
+    }
+    function renderConnection() {
+        const state=data.connection?.state;
+        el('connection').hidden=!state || state==='connected';
+        if (!state || state==='connected') return;
+        el('connection-title').textContent=state==='reauthorize' ? 'Нужно восстановить доступ Meta' : state==='select_page' ? 'Выберите страницу Facebook' : 'Подключите Meta';
+        el('connection-detail').textContent=data.canManageConnection ? 'Подтвердите подключение для загрузки публикаций дилеров.' : 'Администратору CRM нужно подтвердить подключение Meta.';
+        el('connect').hidden=!data.canManageConnection;
+        el('connect').textContent=state==='reauthorize' ? 'Восстановить доступ' : 'Подключить Meta';
+        if (state==='select_page' && data.canManageConnection) loadPages().catch(()=>{el('connection-detail').textContent='Не удалось загрузить страницы. Повторите подключение.';});
+    }
+    async function loadPages() {
+        const response=await fetch('/api/admin/integrations/instagram/status');
+        if (!response.ok) return;
+        const status=await response.json();
+        const pages=(status.pages || []).filter(p=>p.instagramUserId || p.hasProfessionalInstagram);
+        el('page').replaceChildren(...pages.map(p=>new Option(p.name || p.id,p.id)));
+        el('page-picker').hidden=!pages.length;
+    }
+    el('page-apply').onclick=async()=>{
+        const response=await fetch('/api/admin/integrations/instagram/select-page',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pageId:el('page').value})});
+        if (!response.ok) {el('connection-detail').textContent=(await response.json()).error;return;}
+        el('page-picker').hidden=true;
+        await load(true);
+    };
+    el('connect').onclick=async()=>{
+        const popup=window.open('about:blank','crm-instagram-meta-connect','popup,width=620,height=760');
+        if (!popup) {el('connection-detail').textContent='Разрешите всплывающее окно для входа через Meta.';return;}
+        try {
+            const response=await fetch('/api/admin/integrations/instagram/start',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+            const result=await response.json();
+            if (!response.ok) throw Error(result.error || 'Не удалось открыть Meta');
+            popup.location.href=result.authUrl;
+            const timer=setInterval(()=>{if(popup.closed) {clearInterval(timer);window.removeEventListener('message',receive);load(true);}},700);
+            function receive(event) {
+                if(event.origin!==location.origin || event.source!==popup || event.data?.type!=='crm-instagram-oauth') return;
+                clearInterval(timer);window.removeEventListener('message',receive);load(true);
+            }
+            window.addEventListener('message',receive);
+        } catch(error) {popup.close();el('connection-detail').textContent=error.message;}
+    };
+    el('batch').onclick=async()=>{
+        el('batch').disabled=true;
+        try {
+            const ids=geographicRows().filter(r=>r.usernames?.length).map(r=>r.id);
+            for(let i=0;i<ids.length;i+=500) {
+                const response=await fetch('/api/instagram/report/check-month',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({month:data.month,dealerIds:ids.slice(i,i+500)})});
+                if(!response.ok) throw Error((await response.json()).error || 'Не удалось запустить проверку');
+            }
+            await load(true);
+        } catch(error) {el('coverage-note').textContent=error.message;}
+        finally {el('batch').disabled=data?.connection?.connected===false;}
+    };
+    el('clear-view').onclick=()=>{for(const k of ['focus','collection','decor','competitor']) el(k).value='';setDecors();render();};
+    document.addEventListener('crm:dealer-scope',()=>{
+        if(!data) return;
+        applyMainScope();
+        setOptions('dealer',geographicRows(false).map(r=>[r.id,r.name]));
+        render();
+    });
+
     function render() {
         const collection=el('collection').value, sku=el('decor').value;
         const filtered=Boolean(collection || sku);
         const catalog=data.catalog.filter(p=>(!collection || p.collection===collection) && (!sku || p.sku===sku));
         const bySku=new Map(catalog.map(p=>[p.sku,p]));
         const fragment=document.createDocumentFragment();
-        for (const row of data.rows) {
-            if (dealerFields.some(key=>el(key).value && el(key).value!==row[key]) || (el('dealer').value && el('dealer').value!==row.id)) continue;
+        const base=geographicRows();
+        renderOverview(base);
+        for (const row of base) {
             const s=activity(row,catalog,bySku,filtered);
             if (!include(s,filtered)) continue;
             const card=elem('details',null,'ig-row');
@@ -327,14 +426,16 @@ document.addEventListener('DOMContentLoaded', () => {
         const n=fragment.childElementCount;
         el('results').replaceChildren(fragment);
         el('count').textContent=n;
+        el('list-scope').textContent='Показано '+n+' из '+base.length;
+        el('clear-view').hidden=!['focus','collection','decor','competitor'].some(k=>el(k).value);
         el('status').hidden=Boolean(n);
-        el('status').textContent=n ? '' : 'По выбранным фильтрам дилеров нет.';
+        el('status').textContent=n ? '' : el('focus').value==='rising' && base.some(r=>!r.previousCoverage?.checked || r.coverage?.checked!==r.coverage?.total) ? 'Для сравнения доли конкурентов нужно завершить проверку обоих месяцев.' : 'По выбранным фильтрам дилеров нет.';
         const active=[...dealerFields,'collection','decor','competitor'].filter(key=>el(key).value).length;
         el('filter-count').textContent=active ? '('+active+')' : '';
     }
     function setOptions(key,entries,selected=el(key).value) {
         const select=el(key);
-        select.replaceChildren(new Option('Все',''),...entries.map(([value,label])=>new Option(label,value)));
+        select.replaceChildren(new Option({city:'Все города',dealer:'Все дилеры',manager:'Все ответственные',sector:'Все секторы'}[key] || 'Все',''),...entries.map(([value,label])=>new Option(label,value)));
         select.value=entries.some(([value])=>value===selected) ? selected : '';
     }
     function setDecors() {
@@ -344,8 +445,12 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     function bindFilters(initial) {
         const distinct=values=>[...new Set(values.filter(Boolean))].sort(order.compare);
-        for (const f of dealerFields) setOptions(f,distinct(data.rows.map(r=>r[f])).map(v=>[v,f==='manager' ? managerNames.get(v) || v : v]));
-        setOptions('dealer',data.rows.map(r=>[r.id,r.name]),initial && requested ? requested : el('dealer').value);
+        for (const f of dealerFields) {
+            const options=new Map(data.rows.filter(r=>r[f]).map(r=>[placeKey(r[f]),f==='manager' ? managerNames.get(r[f]) || r[f] : normalizePlace(r[f])]));
+            setOptions(f,[...options].sort(([a],[b])=>order.compare(a,b)));
+        }
+        applyMainScope();
+        setOptions('dealer',geographicRows(false).map(r=>[r.id,r.name]),initial && requested ? requested : el('dealer').value);
         setOptions('collection',distinct(data.catalog.map(p=>p.collection)).map(v=>[v,v]));
         setDecors();
         const brands=data.rows.flatMap(row=>row.posts.filter(p=>p.day.startsWith(data.month)).flatMap(p=>p.brands));
@@ -367,7 +472,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     function scheduleRefresh() {
         clearTimeout(refreshTimer);
-        if (!panel.hidden && !document.hidden && data?.rows.some(row=>row.coverage?.pending || row.posts.some(p=>!p.ideal && p.day.startsWith(data.month) && p.visual?.status==='queued'))) {
+        if (data?.connection?.connected!==false && !panel.hidden && !document.hidden && data?.rows.some(row=>row.coverage?.pending || row.posts.some(p=>!p.ideal && p.day.startsWith(data.month) && p.visual?.status==='queued'))) {
             refreshTimer=setTimeout(()=>load(true),45000);
         }
     }
@@ -410,24 +515,15 @@ document.addEventListener('DOMContentLoaded', () => {
     for (const f of filters) el(f).onchange=()=>{
         if (!data || data.month!==el('month').value) return;
         if (f==='collection') setDecors();
+        if (dealerFields.includes(f)) {
+            const main=document.getElementById({city:'filter-city',sector:'filter-sector',manager:'filter-responsible'}[f]);
+            const option=main && [...main.options].find(o=>placeKey(o.value)===el(f).value);
+            if (option) {main.value=option.value;main.dispatchEvent(new Event('change',{bubbles:true}));}
+            setOptions('dealer',geographicRows(false).map(r=>[r.id,r.name]));
+        }
         render();
     };
-    el('import').onclick=async()=>{
-        const file=el('file').files[0];
-        if(!file) {el('import-status').textContent='Выберите CSV';return;}
-        el('import').disabled=true;
-        try {
-            const lines=(await file.text()).replace(/^\uFEFF/,'').trim().split(/\r?\n/);
-            if(lines.shift()?.trim()!=='Дата;Дилер;Артикул;м²') throw Error('Проверьте заголовок по примеру');
-            const rows=lines.filter(l=>l.trim()).map(l=>l.split(';').map(s=>s.trim()));
-            const response=await fetch('/api/instagram/report/daily-sales',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({rows})});
-            const result=await response.json();
-            if(!response.ok) throw Error(result.error);
-            el('import-status').textContent='Сохранено строк: '+result.count;
-            await load();
-        } catch(e) {el('import-status').textContent=e.message;}
-        finally {el('import').disabled=false;}
-    };
+    InstagramSalesImport.bind(load);
     el('retry').onclick=load;
     const toggle=el('toggle');
     let started=false;

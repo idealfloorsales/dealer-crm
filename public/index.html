@@ -173,30 +173,57 @@
             </div>
         </section>
 
-        <section id="home-instagram" aria-label="Instagram дилеров" hidden>
-            <div class="dealer-directory-head dealer-directory-head-v2">
-                <div class="dealer-directory-title-line"><h2>Instagram дилеров</h2><span id="ig-count" class="dealer-visible-count">—</span></div>
-                <label class="ig-month">Месяц<input class="form-control" id="ig-month" type="month"></label>
+        <section id="home-instagram" aria-labelledby="ig-heading" hidden>
+            <div class="ig-workspace">
+                <header class="ig-head">
+                    <div class="ig-heading"><i class="bi bi-instagram" aria-hidden="true"></i><h2 id="ig-heading">Instagram дилеров</h2></div>
+                    <div class="ig-head-actions">
+                        <label class="ig-month"><span class="ig-sr">Отчётный месяц</span><input class="form-control" id="ig-month" type="month"></label>
+                        <button id="ig-import-box" class="ig-action" type="button" aria-haspopup="dialog" hidden><i class="bi bi-file-earmark-arrow-up" aria-hidden="true"></i>Импорт продаж</button>
+                    </div>
+                </header>
+                <div id="ig-connection" class="ig-connection" role="status" hidden>
+                    <i class="bi bi-exclamation-circle" aria-hidden="true"></i>
+                    <div><strong id="ig-connection-title"></strong><small id="ig-connection-detail"></small></div>
+                    <button type="button" id="ig-connect" class="ig-action" hidden>Восстановить доступ</button>
+                    <span id="ig-page-picker" hidden><label class="ig-sr" for="ig-page">Страница Facebook</label><select id="ig-page" class="form-select"></select><button type="button" id="ig-page-apply" class="ig-action">Выбрать страницу</button></span>
+                </div>
+                <div class="ig-toolbar">
+                    <label>Город<select class="form-select" id="ig-city"></select></label>
+                    <label>Дилер<select class="form-select" id="ig-dealer"></select></label>
+                    <label>Показать в списке<select class="form-select" id="ig-focus"><option value="">Всех дилеров</option><option value="near">7 из 8 зачётов</option><option value="silent">Образцы без публикаций</option><option value="rising">Растёт доля конкурентов</option></select></label>
+                    <details class="ig-filters"><summary class="ig-action"><i class="bi bi-sliders2" aria-hidden="true"></i>Фильтры <span id="ig-filter-count"></span></summary>
+                        <div class="ig-filter-grid"><label>Сектор<select class="form-select" id="ig-sector"></select></label><label>Ответственный<select class="form-select" id="ig-manager"></select></label><label>Коллекция<select class="form-select" id="ig-collection"></select></label></div>
+                    </details>
+                </div>
+                <div id="ig-overview" hidden>
+                    <div class="ig-scope-head"><strong id="ig-scope-title"></strong><button class="ig-action" id="ig-batch" type="button"><i class="bi bi-arrow-repeat" aria-hidden="true"></i>Проверить месяц</button></div>
+                    <dl class="ig-totals">
+                        <div><dt>Получено постов и Reels</dt><dd id="ig-total-received">—</dd></div>
+                        <div class="ig-brand-total"><dt>С продукцией IDEAL FLOOR</dt><dd id="ig-total-own">—</dd></div>
+                        <div><dt>Зачётные дни страниц</dt><dd id="ig-total-credit">—</dd></div>
+                        <div><dt>Проверено страниц</dt><dd id="ig-total-pages">—</dd></div>
+                    </dl>
+                    <p id="ig-coverage-note" role="status"></p>
+                </div>
             </div>
-            <div class="cc-panel ig-toolbar">
-                <label>Показать<select class="form-select" id="ig-focus"><option value="">Всех дилеров</option><option value="near">7 из 8 зачётов</option><option value="silent">Образцы без публикаций</option><option value="rising">Растёт доля конкурентов</option></select></label>
-                <label>Дилер<select class="form-select" id="ig-dealer"></select></label>
-                <details class="ig-filters"><summary><i class="bi bi-sliders" aria-hidden="true"></i> Фильтры <span id="ig-filter-count"></span></summary>
-                    <div class="ig-filter-grid"><label>Сектор<select class="form-select" id="ig-sector"></select></label><label>Город<select class="form-select" id="ig-city"></select></label><label>Менеджер<select class="form-select" id="ig-manager"></select></label><label>Коллекция<select class="form-select" id="ig-collection"></select></label></div>
-                </details>
-            </div>
-            <div class="cc-panel ig-list">
-                <div class="ig-column-head ig-columns" aria-hidden="true"><span>Дилер</span><span>Зачёты</span><span>Последний пост IDEAL FLOOR</span><span></span></div>
+            <div class="ig-list">
+                <div class="ig-list-head"><h3>Дилеры <span id="ig-count" class="dealer-visible-count">—</span></h3><span id="ig-list-scope"></span><button type="button" id="ig-clear-view" class="ig-text-action" hidden>Показать всех в выборке</button></div>
+                <div class="ig-column-head ig-columns" aria-hidden="true" hidden></div>
                 <p id="ig-status" class="cc-empty" role="status"></p><div id="ig-results"></div>
-                <button id="ig-retry" type="button" class="cc-secondary-btn" hidden>Повторить загрузку</button>
+                <button id="ig-retry" type="button" class="ig-action" hidden>Повторить загрузку</button>
             </div>
-            <details id="ig-import-box" class="cc-panel ig-import" hidden><summary><i class="bi bi-file-earmark-arrow-up"></i> Импорт продаж по артикулам</summary>
-                <p>CSV в UTF-8, разделитель «;». Укажите итог по дилеру и артикулу за дату. Повторная загрузка обновит итог.</p>
-                <pre>Дата;Дилер;Артикул;м²
-2026-11-05;IF001;8EH34-721;12,6</pre>
-                <input type="file" id="ig-file" accept=".csv" aria-label="Файл продаж"><button class="cc-secondary-btn" id="ig-import" type="button">Загрузить</button>
-                <span role="status" id="ig-import-status"></span>
-            </details>
+            <dialog id="ig-import-dialog" class="ig-dialog" aria-labelledby="ig-import-title">
+                <div class="ig-dialog-head"><div><i class="bi bi-file-earmark-spreadsheet" aria-hidden="true"></i><h3 id="ig-import-title">Импорт продаж по артикулам</h3></div><button type="button" class="ig-close" id="ig-import-close" aria-label="Закрыть"><i class="bi bi-x-lg" aria-hidden="true"></i></button></div>
+                <div class="ig-dialog-body">
+                    <p>Укажите дату, код дилера, артикул и объём в м². Повторная загрузка обновит продажу за эту дату.</p>
+                    <button type="button" class="ig-text-action" id="ig-template"><i class="bi bi-download" aria-hidden="true"></i> Скачать шаблон CSV</button>
+                    <label id="ig-file-label" class="ig-file-zone"><i class="bi bi-upload" aria-hidden="true"></i><strong id="ig-file-name">Выбрать файл</strong><small id="ig-file-hint">CSV в UTF-8 · разделитель «;»</small><input type="file" id="ig-file" accept=".csv,text/csv" aria-label="Выбрать файл продаж"></label>
+                    <div id="ig-preview" hidden><strong id="ig-preview-title"></strong><div class="ig-preview-scroll"><table><thead><tr><th>Дата</th><th>Дилер</th><th>Артикул</th><th>м²</th></tr></thead><tbody id="ig-preview-rows"></tbody></table></div></div>
+                    <p role="status" id="ig-import-status"></p>
+                </div>
+                <div class="ig-dialog-footer"><button id="ig-import-cancel" type="button" class="ig-action">Закрыть</button><button class="ig-action ig-primary" id="ig-import" type="button" disabled>Загрузить продажи</button></div>
+            </dialog>
         </section>
 
         <section class="dealer-list-toolbar sticky-filters">
@@ -1277,6 +1304,7 @@
     <script src="motivation-overview.js?v={{VER}}"></script>
     <script src="address-search.js?v={{VER}}"></script>
     <script src="instagram-accounts.js?v={{VER}}"></script>
+    <script defer src="instagram-sales-import.js?v={{VER}}"></script>
     <script defer src="instagram-report.js?v={{VER}}"></script>
     <script src="script.js?v={{VER}}"></script>
     <script>if ('serviceWorker' in navigator) { navigator.serviceWorker.register('/sw.js').catch(err => console.error(err)); }</script>

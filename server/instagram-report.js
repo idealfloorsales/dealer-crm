@@ -114,7 +114,7 @@ function classify(posts, products, competitors, revealProducts=true) {
 }
 function install(options) {
     const { mongoose, app, Dealer, Product, Sales, CompRef, Snapshot, Scan,
-        getDealerFilter, getWorkingDealerFilter, hasPermission, requirePermission, syncDealer, getConnection } = options;
+        getDealerFilter, getWorkingDealerFilter, hasPermission, requirePermission, syncDealer, getConnection, checkAccess, connectionStatus } = options;
     const schema = new mongoose.Schema({ username: String, id: String, timestamp: Date, caption: String,
         permalink: String, textMatch: Boolean, likeCount: Number, commentsCount: Number,
         visual: {type:new mongoose.Schema({status:String,method:String,sku:String,source:String,slide:Number,seconds:Number,checkedAt:Date},{_id:false})},
@@ -148,11 +148,11 @@ function install(options) {
     let running = false;
     let pausedUntil = 0;
     let migrated = false;
-    const mustPause = error => [4,17,32,613,190].includes(error.metaCode) || error.status===429;
+    const mustPause = error => [4,17,32,613].includes(error.metaCode) || error.status===429;
     async function refresh(dealer,username,month) {
         try { await syncDealer(dealer,username,month); }
         catch (error) {
-            if (mustPause(error)) throw error;
+            if (mustPause(error) || error.metaCode===190 || error.reauthorize) throw error;
             console.warn('Instagram profile update failed',error.metaCode || error.name);
         }
     }
@@ -178,7 +178,7 @@ function install(options) {
                 }
                 migrated = true;
             }
-            if (!(await getConnection())?.selectedPageId) return;
+            if (!await checkAccess(await getConnection())) return;
             await continuePending();
             const month=localMonth(new Date());
             const filter = getWorkingDealerFilter({ $or: [
@@ -200,7 +200,44 @@ function install(options) {
             console.warn('Instagram background update failed', error.metaCode || error.name);
         } finally { running = false; }
     }
-    setInterval(tick, 60000).unref();
+    setTimeout(tick,3000).unref();
+    setInterval(tick,20000).unref();
+
+    async function resumeAfterLogin() {
+        await Scan.updateMany({pending:true,issue:{$in:[null,'','auth']}},{$set:{retryAt:new Date(),issue:''}});
+        setTimeout(tick,0).unref();
+    }
+
+    async function queueDealers(dealers,month) {
+        const byHandle=new Map();
+        for (const d of dealers) for (const username of dealerHandles(d)) byHandle.set(username,String(d._id));
+        const entries=[...byHandle];
+        if (!entries.length) return 0;
+        const now=new Date();
+        // Insert missing keys, then queue only idle scans. Keep busy cursors and rate-limit backoff.
+        await Scan.bulkWrite(entries.map(([username])=>({updateOne:{filter:{username,month},
+            update:{$setOnInsert:{username,month,revision:0}},upsert:true}})));
+        await Scan.bulkWrite(entries.map(([username,dealerId])=>({updateOne:{filter:{username,month,pending:{$ne:true}},
+            update:{$set:{dealerId,pending:true,after:'',ranged:true,skipped:0,issue:'',startedAt:now,retryAt:now},$inc:{revision:1}}}})));
+        setTimeout(tick,0).unref();
+        return entries.length;
+    }
+
+    app.post('/api/instagram/report/check-month',requirePermission('can_view_dealers'),async(req,res)=>{
+        const {month,dealerIds}=req.body || {};
+        if (typeof month!=='string' || !/^20\d\d-(0[1-9]|1[0-2])$/.test(month) || month>localMonth(new Date()) ||
+            !Array.isArray(dealerIds) || !dealerIds.length || dealerIds.length>500 || !dealerIds.every(id=>typeof id==='string' && mongoose.isObjectIdOrHexString(id))) {
+            return res.status(400).json({error:'Проверьте месяц и список дилеров'});
+        }
+        try {
+            const ids=[...new Set(dealerIds)];
+            const dealers=await Dealer.find(getWorkingDealerFilter({$and:[getDealerFilter(req),{_id:{$in:ids}}]})).select('instagram instagram_extra').lean();
+            if (dealers.length!==ids.length) return res.status(404).json({error:'Список доступных дилеров изменился. Обновите отчёт.'});
+            const status=connectionStatus(await getConnection());
+            if (!status.connected) return res.status(409).json({error:'Для проверки требуется подключение Meta',state:status.state});
+            res.status(202).json({queued:await queueDealers(dealers,month)});
+        } catch (_) {res.status(503).json({error:'Не удалось поставить страницы на проверку'});}
+    });
 
     app.get('/api/instagram/report', requirePermission('can_view_dealers'), async (req, res) => {
         const month = req.query.month || dayOf(Date.now()).slice(0, 7);
@@ -218,12 +255,13 @@ function install(options) {
             ]);
             const handles = [...new Set(dealers.flatMap(dealerHandles))];
             const ids = dealers.map(d => String(d._id));
-            const [posts, snapshots, sales, daily, scans] = await Promise.all([
+            const [posts, snapshots, sales, daily, scans, connection] = await Promise.all([
                 History.find({ username: { $in: handles }, timestamp: { $gte: monthStart(before), $lt: monthStart(next) } }).lean(),
                 Snapshot.find({username:{$in:handles}}).select('username fetchedAt').lean(),
                 canSales ? Sales.find({ dealerId:{$in:ids}, month, isCustom:{$ne:true} }).select('dealerId fact').lean() : [],
                 canSales ? Daily.find({ dealer:{$in:ids},day:{$gte:month+'-01',$lte:month+'-31'} }).lean() : [],
-                Scan.find({username:{$in:handles},month:{$in:[month,offsetMonth(month,1)]}}).select('username month checkedAt pending').lean()
+                Scan.find({username:{$in:handles},month:{$in:[before,month,next]}}).select('username month checkedAt pending issue retryAt').lean(),
+                getConnection()
             ]);
             const products = productDirectory(catalog);
             const brands = competitorDirectory(rivals);
@@ -233,28 +271,22 @@ function install(options) {
                 grouped.get(post.username).push(post);
             }
             const checked = new Map(snapshots.map(s => [s.username,s.fetchedAt]));
-            const verified = new Map(), pending = new Set();
-            for (const scan of scans) {
-                if (scan.checkedAt && (!verified.has(scan.username) || scan.checkedAt>verified.get(scan.username))) {
-                    verified.set(scan.username,scan.checkedAt);
-                }
-                if (scan.pending) pending.add(scan.username);
-            }
+            const byScan=new Map(scans.map(s=>[s.username+'/'+s.month,s]));
+            const now=new Date();
             const rows = dealers.map(d => {
                 const usernames = dealerHandles(d);
                 const dates = usernames.map(name => checked.get(name)).filter(Boolean);
-                const confirmations=usernames.map(name=>verified.get(name)).filter(Boolean);
-                const coverage={total:usernames.length,checked:confirmations.length,pending:usernames.filter(n=>pending.has(n)).length,
-                    asOf:confirmations.length ? new Date(Math.min(...confirmations.map(Number))) : null};
+                const coverage=periodCoverage(usernames,month,byScan,now);
                 const id = String(d._id);
                 const facts = sales.filter(s => s.dealerId === id && Number.isFinite(s.fact));
                 return { id, name:d.name, code:d.dealer_id, city:d.city, sector:d.region_sector, manager:d.responsible,
-                    username:usernames[0], usernames, coverage, checkedProfiles:dates.length, hasMonthCheck:dates.some(date=>dayOf(date).startsWith(month)),
+                    username:usernames[0], usernames, coverage,previousCoverage:periodCoverage(usernames,before,byScan,now),checkedProfiles:dates.length, hasMonthCheck:dates.some(date=>dayOf(date).startsWith(month)),
                     checked:dates.length === usernames.length && dates.length ? new Date(Math.min(...dates.map(Number))) : null, displayed:canMatrix ? (d.products || []).map(String) : [],
                     posts:classify(usernames.flatMap(name=>grouped.get(name)||[]),products,brands,canMatrix), daily:daily.filter(s => s.dealer === id).map(s => ({day:s.day,sku:s.sku,sqm:s.sqm})),
                     sales:facts.length ? facts.reduce((a,s)=>a+s.fact,0) : null };
             });
-            res.json({month, rows, canSales, canMatrix, canCompetitors, hasCompetitorBrands:brands.length > 0,
+            res.json({month, rows, connection:connectionStatus(connection),canManageConnection:req.user?.role==='admin' && req.user?.permissions?.is_admin===true,
+                canSales, canMatrix, canCompetitors, hasCompetitorBrands:brands.length > 0,
                 canImport:canSales && hasPermission(req,'can_edit_sales_fact'),
                 catalog:canMatrix ? catalog.map(p => ({id:String(p._id),sku:p.sku,name:p.name,collection:p.collection,archived:p.is_archived})) : []});
         } catch (err) { res.status(500).json({error:'Не удалось загрузить отчёт Instagram'}); }
@@ -297,6 +329,22 @@ function install(options) {
         ]);
         return new Map(classify(records,productDirectory(products),[],false).map(post=>[post.id,{ideal:post.ideal,visual:post.visual}]));
     }
-    return { archive,previewEvidence };
+    return { archive,previewEvidence,queueDealers,resumeAfterLogin };
 }
-module.exports = { install, classify, matcher, previous, competitorDirectory, productDirectory };
+function periodCoverage(usernames,month,byScan,now) {
+    const next=offsetMonth(month,1);
+    const end=+monthStart(next);
+    const accounts=usernames.map(username=>{
+        const scans=[byScan.get(username+'/'+month),byScan.get(username+'/'+next)].filter(Boolean);
+        const dates=scans.map(s=>+new Date(s.checkedAt || 0)).filter(Boolean);
+        const last=dates.length ? Math.max(...dates) : 0;
+        const pending=scans.find(s=>s.pending);
+        // A scan on the first days of a now closed month cannot certify its remaining weeks.
+        const complete=Boolean(last && (end<=+now ? last>=end : dayOf(last)===dayOf(now)));
+        return {username,checked:complete,asOf:last ? new Date(last) : null,pending:Boolean(pending),issue:pending?.issue || ''};
+    });
+    const dates=accounts.filter(a=>a.checked).map(a=>+a.asOf);
+    return {total:accounts.length,checked:dates.length,pending:accounts.filter(a=>a.pending).length,
+        asOf:dates.length ? new Date(Math.min(...dates)) : null,accounts};
+}
+module.exports = { install, classify, matcher, previous, competitorDirectory, productDirectory,periodCoverage };
