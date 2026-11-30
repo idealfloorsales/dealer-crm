@@ -64,9 +64,12 @@ function install({History,Product,mongoose,recognize=processMedia}) {
         busy=true;
         try {
             const lease=randomUUID();
-            const job=await History.findOneAndUpdate({visualDue:{$lte:new Date()}},
+            const claim=filter=>History.findOneAndUpdate(filter,
                 {$set:{visualDue:new Date(Date.now()+150000),visualLease:lease}},
                 {sort:{visualDue:1,timestamp:-1},new:true}).select('+visualInput').lean();
+            // Story media expires quickly. Check it before the historical post backlog.
+            const due={visualDue:{$lte:new Date()}};
+            const job=await claim({...due,kind:'story'}) || await claim(due);
             if (!job) return;
             if (Date.now()>=cachedUntil) {
                 skuCache=await Product.distinct('sku',{product_type:{$ne:'equipment'}});

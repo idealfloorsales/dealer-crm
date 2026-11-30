@@ -35,10 +35,10 @@ function normalizeItems(items,usernames,now=new Date()) {
     }
     return {posts:[...posts.values()],accounts:[...states].map(([username,status])=>({username,status,checkedAt:now})),rejected};
 }
-function install({mongoose,Dealer,getWorkingDealerFilter,archive,app,requireAdmin}) {
+function install({mongoose,Dealer,getWorkingDealerFilter,archive,app,requireAdmin,summarize}) {
     const schema=new mongoose.Schema({_id:String,state:String,runId:String,datasetId:String,usernames:[String],
         leaseUntil:Date,startedAt:Date,finishedAt:Date,error:String,received:Number,rejected:Number,costUsd:Number,retries:{type:Number,default:0},
-        accounts:[{_id:false,username:String,status:String,checkedAt:Date}]});
+        recognitionReported:Boolean,accounts:[{_id:false,username:String,status:String,checkedAt:Date}]});
     const Job=mongoose.model('InstagramStoriesJob',schema);
     let busy=false;
     const configured=()=>Boolean(process.env.APIFY_TOKEN?.trim());
@@ -71,7 +71,17 @@ function install({mongoose,Dealer,getWorkingDealerFilter,archive,app,requireAdmi
             const now=new Date();
             const job=await Job.findOneAndUpdate({_id:PILOT,state:{$in:['waiting','running']},$or:[{leaseUntil:{$exists:false}},{leaseUntil:{$lt:now}}]},
                 {$set:{leaseUntil:new Date(+now+60000)}},{new:true}).lean();
-            if(!job) return;
+            if(!job) {
+                const finished=await Job.findOne({_id:PILOT,state:{$in:['completed','partial']},recognitionReported:{$ne:true}}).lean();
+                if(finished && summarize) {
+                    const result=await summarize(finished.usernames);
+                    if(!result.pending) {
+                        const claimed=await Job.updateOne({_id:PILOT,recognitionReported:{$ne:true}},{$set:{recognitionReported:true}});
+                        if(claimed.modifiedCount) console.info('Instagram stories recognition total='+result.total+' matched='+result.matched+' unavailable='+result.unavailable);
+                    }
+                }
+                return;
+            }
             claimed=true;
             activeRun=job.state==='running';retries=job.retries || 0;
             if(job.state==='waiting') {

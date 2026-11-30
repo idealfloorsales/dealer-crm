@@ -141,7 +141,16 @@ function install(options) {
         }
     }
 
-    const stories=require('./instagram-stories').install({...options,archive});
+    const stories=require('./instagram-stories').install({...options,archive,summarize:async usernames=>{
+        const [records,catalog]=await Promise.all([
+            History.find({username:{$in:usernames},kind:'story'}).select('username id timestamp caption textMatch visual').lean(),
+            Product.find({product_type:{$ne:'equipment'}}).select('sku name').lean()
+        ]);
+        const posts=classify(records,productDirectory(catalog),[],false);
+        return {total:posts.length,matched:posts.filter(p=>p.ideal).length,
+            pending:posts.filter(p=>!p.ideal && (!p.visual || p.visual.status==='queued')).length,
+            unavailable:posts.filter(p=>!p.ideal && ['partial','unavailable'].includes(p.visual?.status)).length};
+    }});
 
     // Advance even after an inaccessible profile; retry on the next rotation.
     const Rotation = mongoose.model('InstagramReportRotation', new mongoose.Schema({
