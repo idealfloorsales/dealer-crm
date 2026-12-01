@@ -3,7 +3,8 @@ const {handles,handle}=require('../public/instagram-accounts');
 const {cdnUrl,brandInCaption}=require('./instagram-feed');
 const ACTOR='first-penguin~instagram-stories-scraper';
 const MONITOR='apify-stories-monitor-v2';
-const BATCH_SIZE=10, MAX_ITEMS=50, MAX_USD=0.20, INTERVAL=4*3600000;
+const INTERVAL_HOURS=24;
+const BATCH_SIZE=10, MAX_ITEMS=50, MAX_USD=0.20, INTERVAL=INTERVAL_HOURS*3600000;
 const successful=new Set(['received','no_active_stories']);
 const quotaErrors=new Set(['not-enough-usage-to-run-paid-actor','apify-plan-required-to-use-paid-actor','monthly-usage-limit-too-low','no-payment-method-available','apify_http_402','limit-reached']);
 const authErrors=new Set(['invalid-token','token-not-provided','insufficient-permissions','apify_http_401','apify_http_403','store-terms-not-accepted']);
@@ -64,6 +65,13 @@ function cycleProgress(accounts,targets,startedAt){
 function batchInput(usernames){
     return {usernames:usernames.slice(0,BATCH_SIZE),includeStories:true,includeHighlights:false,saveMedia:false,maxItems:MAX_ITEMS,statusRows:true,monitor:false};
 }
+// A completed cycle may still have a four-hour deadline from the old release.
+function dailyNextRun(job){
+    if(!job || !['completed','partial'].includes(job.state) || !job.startedAt)return job?.nextRunAt||null;
+    const start=+new Date(job.startedAt), next=+new Date(job.nextRunAt||0);
+    if(!Number.isFinite(start)||!Number.isFinite(next))return job.nextRunAt||null;
+    return new Date(Math.max(start+INTERVAL,next));
+}
 function retryPause(error){
     if(quotaErrors.has(error)||authErrors.has(error))return 24*3600000;
     if(error==='apify_http_429'||error==='rate-limit-exceeded'||error==='too-many-requests')return 3600000;
@@ -93,7 +101,7 @@ function install({mongoose,Dealer,getWorkingDealerFilter,archive,app,requireAdmi
         const targets=(job?.cycleTargets||usernames||[]).filter(u=>!allowed||allowed.has(u));
         const accounts=(job?.accounts||[]).filter(a=>!allowed||allowed.has(a.username));
         return {configured:configured(),mode:'automatic',state:job?.state||'waiting',startedAt:job?.startedAt||null,
-            finishedAt:job?.finishedAt||null,nextRunAt:job?.nextRunAt||null,intervalHours:4,
+            finishedAt:job?.finishedAt||null,nextRunAt:dailyNextRun(job),intervalHours:INTERVAL_HOURS,
             received:job?.received||0,rejected:job?.rejected||0,error:job?.error||'',
             costUsd:job?.costUnknown?null:job?.costUsd??null,progress:cycleProgress(accounts,targets,job?.startedAt),
             accounts:accounts.map(a=>({username:a.username,status:a.status,checkedAt:a.checkedAt}))};
@@ -110,6 +118,14 @@ function install({mongoose,Dealer,getWorkingDealerFilter,archive,app,requireAdmi
             await Job.updateOne({_id:MONITOR,state:'starting',leaseUntil:{$lt:now}},
                 {$set:{state:'failed',error:'launch_uncertain',finishedAt:now,nextRunAt:new Date(+now+INTERVAL)},...release});
             await Job.updateOne({_id:MONITOR},{$setOnInsert:{state:'idle'}},{upsert:true});
+            const scheduled=await Job.findById(MONITOR).lean();
+            const nextDaily=dailyNextRun(scheduled);
+            if(scheduled && ['completed','partial'].includes(scheduled.state) && nextDaily &&
+                +nextDaily>+new Date(scheduled.nextRunAt||0)){
+                // Compare the old cycle fields so a concurrent worker cannot be overwritten.
+                await Job.updateOne({_id:MONITOR,state:scheduled.state,startedAt:scheduled.startedAt,nextRunAt:scheduled.nextRunAt??null},
+                    {$set:{nextRunAt:nextDaily}});
+            }
             leaseId=randomUUID();
             job=await Job.findOneAndUpdate({_id:MONITOR,state:{$ne:'starting'},
                 $and:[{$or:[{leaseUntil:{$exists:false}},{leaseUntil:{$lt:now}}]},
