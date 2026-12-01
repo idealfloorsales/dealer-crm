@@ -3565,7 +3565,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const rows=[...results.querySelectorAll('.global-search-result')];
             if (e.key === 'ArrowDown') { e.preventDefault(); globalSearchIndex=Math.min(globalSearchIndex+1,rows.length-1); renderGlobalSearchResults(input.value); }
             if (e.key === 'ArrowUp') { e.preventDefault(); globalSearchIndex=Math.max(globalSearchIndex-1,0); renderGlobalSearchResults(input.value); }
-            if (e.key === 'Enter' && rows.length) { e.preventDefault(); const active=results.querySelector('.global-search-result.active') || rows[0]; window.location.href=active.href; }
+            if (e.key === 'Enter' && rows.length) { e.preventDefault(); const active=results.querySelector('.global-search-result.active') || rows[0]; window.open(active.href,'_blank','noopener,noreferrer'); }
             if (e.key === 'Escape') close();
         };
 

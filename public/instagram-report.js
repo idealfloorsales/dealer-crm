@@ -303,7 +303,7 @@ document.addEventListener('DOMContentLoaded', () => {
             row.checkedProfiles ? 'Проверено страниц '+row.checkedProfiles+' из '+row.usernames.length : row.username ? 'Ожидает проверки' : 'Профиль не указан';
         footer.append(elem('small',[managerNames.get(row.manager) || row.manager,checked].filter(Boolean).join(' · ')));
         const link=elem('a','Карточка дилера');
-        link.href='/dealer.html?id='+encodeURIComponent(row.id);
+        link.href='/dealer.html?id='+encodeURIComponent(row.id);link.target='_blank';link.rel='noopener noreferrer';
         link.append(' ',icon('arrow-up-right'));
         footer.append(link);
         body.append(footer);
@@ -566,27 +566,5 @@ document.addEventListener('DOMContentLoaded', () => {
     };
     InstagramSalesImport.bind(load);
     el('retry').onclick=load;
-    const toggle=el('toggle');
-    let started=false;
-    function showReport(scroll) {
-        const open=location.hash==='#instagram';
-        panel.hidden=!open;
-        toggle.setAttribute('aria-expanded',String(open));
-        if(open && !started) {
-            started=true;
-            Promise.resolve(window.CRMAuth?.ready).then(load);
-        }
-        else if (open && data && Date.now()-refreshedAt>60000) load(true);
-        else scheduleRefresh();
-        if(open && scroll) toggle.scrollIntoView({block:'center'});
-    }
-    toggle.onclick=()=>{
-        const url=new URL(location.href);
-        url.hash=panel.hidden?'instagram':'';
-        history.pushState(null,'',url);
-        showReport(false);
-    };
-    window.addEventListener('hashchange',()=>showReport(true));
-    window.addEventListener('popstate',()=>showReport(true));
-    showReport(true);
+    Promise.resolve(window.CRMAuth?.ready).then(()=>{if(window.CRMAuth?.can('can_view_dealers'))load();});
 });
