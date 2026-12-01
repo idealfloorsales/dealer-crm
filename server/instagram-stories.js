@@ -152,11 +152,11 @@ function install({mongoose,Dealer,getWorkingDealerFilter,archive,app,requireAdmi
             for(const [username,posts] of grouped)await archive(username,posts);
             // A full result cap is not proof of complete coverage. Preserve returned media and mark the batch partial.
             const capped=result.posts.length>=MAX_ITEMS||items.length>=100;
-            const updates=result.accounts.map(a=>({...a,checkedAt:now,status:capped&&a.status==='received'?'partial':a.status}));
+            const updates=result.accounts.map(a=>({...a,checkedAt:now,status:(capped||run.status!=='SUCCEEDED')&&a.status==='received'?'partial':a.status}));
             const accounts=mergeAccounts(job.accounts||[],updates);
             const partial=Boolean(job.cyclePartial||run.status!=='SUCCEEDED'||result.rejected||capped||updates.some(a=>!successful.has(a.status)));
             const remaining=job.remaining||[],more=remaining.length>0;
-            const cost=Number.isFinite(run.usageTotalUsd)?run.usageTotalUsd:null;
+            const cost=Number.isFinite(run.usageTotalUsd)&&run.usageTotalUsd>=0?run.usageTotalUsd:null;
             const endState=more?'waiting':partial?'partial':'completed';
             const nextRunAt=more?null:new Date(Math.max(+new Date(job.startedAt)+INTERVAL,+now+60000));
             await save({$set:{state:endState,accounts,cyclePartial:partial,received:(job.received||0)+result.posts.length,
