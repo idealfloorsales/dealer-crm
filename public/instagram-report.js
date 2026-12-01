@@ -1,4 +1,31 @@
 'use strict';
+
+// Report reads are safe to retry; never retry forbidden requests or CRM mutations.
+async function fetchInstagramReport(url, {request=fetch, delay=ms=>new Promise(resolve=>setTimeout(resolve,ms)), isCurrent=()=>true}={}) {
+    const retryable=new Set([408,425,429,500,502,503,504]);
+    for(let attempt=0;attempt<3;attempt++){
+        if(!isCurrent()) return null;
+        let response, payload, error, retry=false;
+        try {
+            response=await request(url,{cache:'no-store'});
+            const raw=await response.text();
+            try {payload=JSON.parse(raw);} catch(_) {}
+            if(!response.ok){
+                retry=retryable.has(response.status);
+                error=new Error(typeof payload?.error==='string' ? payload.error : 'Сервер не смог загрузить отчёт Instagram (HTTP '+response.status+').');
+            } else if(!payload || !Array.isArray(payload.rows) || !Array.isArray(payload.catalog)){
+                retry=true;
+                error=new Error('Ответ сервера Instagram пустой или неполный. Повторите загрузку.');
+            } else return payload;
+        } catch(err) {
+            if(err?.message==='Сессия завершена') throw err;
+            retry=true;
+            error=new Error('Связь с сервером прервалась. Повторите загрузку отчёта Instagram.');
+        }
+        if(!retry || attempt===2) throw error;
+        await delay(attempt===0?1500:4000);
+    }
+}
 document.addEventListener('DOMContentLoaded', () => {
     const panel = document.getElementById('home-instagram');
     if (!panel) return;
@@ -533,10 +560,8 @@ document.addEventListener('DOMContentLoaded', () => {
             el('import-box').hidden=true;
         }
         try {
-            const response=await fetch('/api/instagram/report?month='+encodeURIComponent(month));
-            const payload=await response.json();
-            if (run!==version) return;
-            if (!response.ok) throw Error(payload.error);
+            const payload=await fetchInstagramReport('/api/instagram/report?month='+encodeURIComponent(month),{isCurrent:()=>run===version});
+            if (run!==version || !payload) return;
             data=payload;
             bindFilters(initial);
             el('import-box').hidden=!data.canImport;
@@ -546,7 +571,7 @@ document.addEventListener('DOMContentLoaded', () => {
         } catch(e) {
             if(run===version) {
                 if (!quiet) data=null;
-                el('retry').hidden=false;el('status').hidden=false;el('status').textContent=e.message || 'Ошибка загрузки';
+                el('retry').hidden=false;el('status').hidden=false;el('status').textContent=(quiet ? 'Не удалось обновить данные. Показан последний загруженный отчёт. ' : '')+(e.message || 'Ошибка загрузки');
             }
         } finally { if (run===version) scheduleRefresh(); }
     }
@@ -565,6 +590,6 @@ document.addEventListener('DOMContentLoaded', () => {
         render();
     };
     InstagramSalesImport.bind(load);
-    el('retry').onclick=load;
+    el('retry').onclick=()=>load(Boolean(data && data.month===el('month').value));
     Promise.resolve(window.CRMAuth?.ready).then(()=>{if(window.CRMAuth?.can('can_view_dealers'))load();});
 });

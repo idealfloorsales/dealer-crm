@@ -293,7 +293,7 @@ function install(options) {
             const handles = [...new Set(dealers.flatMap(dealerHandles))];
             const ids = dealers.map(d => String(d._id));
             const [posts, snapshots, sales, daily, scans, connection] = await Promise.all([
-                History.find({ username: { $in: handles }, timestamp: { $gte: monthStart(before), $lt: monthStart(next) } }).lean(),
+                History.find({ username: { $in: handles }, timestamp: { $gte: monthStart(before), $lt: monthStart(next) } }).select('username id timestamp caption textMatch visual kind permalink likeCount commentsCount').lean(),
                 Snapshot.find({username:{$in:handles}}).select('username fetchedAt').lean(),
                 canSales ? Sales.find({ dealerId:{$in:ids}, month, isCustom:{$ne:true} }).select('dealerId fact').lean() : [],
                 canSales ? Daily.find({ dealer:{$in:ids},day:{$gte:month+'-01',$lte:month+'-31'} }).lean() : [],
@@ -303,7 +303,7 @@ function install(options) {
             const products = productDirectory(catalog);
             const brands = competitorDirectory(rivals);
             const grouped = new Map();
-            for (const post of posts) {
+            for (const post of classify(posts,products,brands,canMatrix)) {
                 if (!grouped.has(post.username)) grouped.set(post.username, []);
                 grouped.get(post.username).push(post);
             }
@@ -319,14 +319,14 @@ function install(options) {
                 return { id, name:d.name, code:d.dealer_id, city:d.city, sector:d.region_sector, manager:d.responsible,
                     username:usernames[0], usernames, coverage,previousCoverage:periodCoverage(usernames,before,byScan,now),checkedProfiles:dates.length, hasMonthCheck:dates.some(date=>dayOf(date).startsWith(month)),
                     checked:dates.length === usernames.length && dates.length ? new Date(Math.min(...dates.map(Number))) : null, displayed:canMatrix ? (d.products || []).map(String) : [],
-                    posts:classify(usernames.flatMap(name=>grouped.get(name)||[]),products,brands,canMatrix), daily:daily.filter(s => s.dealer === id).map(s => ({day:s.day,sku:s.sku,sqm:s.sqm})),
+                    posts:usernames.flatMap(name=>grouped.get(name)||[]), daily:daily.filter(s => s.dealer === id).map(s => ({day:s.day,sku:s.sku,sqm:s.sqm})),
                     sales:facts.length ? facts.reduce((a,s)=>a+s.fact,0) : null };
             });
             res.json({month, rows, stories:await stories.status(handles),connection:connectionStatus(connection),canManageConnection:req.user?.role==='admin' && req.user?.permissions?.is_admin===true,
                 canSales, canMatrix, canCompetitors, hasCompetitorBrands:brands.length > 0,
                 canImport:canSales && hasPermission(req,'can_edit_sales_fact'),
                 catalog:canMatrix ? catalog.map(p => ({id:String(p._id),sku:p.sku,name:p.name,collection:p.collection,archived:p.is_archived})) : []});
-        } catch (err) { res.status(500).json({error:'Не удалось загрузить отчёт Instagram'}); }
+        } catch (err) { console.warn('Instagram report failed',err?.name || 'Error'); if(!res.headersSent) res.status(500).json({error:'Не удалось загрузить отчёт Instagram'}); }
     });
 
     app.post('/api/instagram/report/daily-sales', requirePermission('can_edit_sales_fact'), requirePermission('can_view_sales'), requirePermission('can_view_dealers'), async (req,res) => {
