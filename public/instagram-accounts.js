@@ -26,7 +26,7 @@
     }
 
     function audit(rows,month,stories={}) {
-        const accounts=new Map(),posts=new Map(),storyAccounts=new Set();
+        const accounts=new Map(),posts=new Map(),storyAccounts=new Set(),storyVerified=new Set(),storyUnavailable=new Set();
         let linked=0;
         for(const row of rows) {
             if(row.usernames?.length) linked++;
@@ -34,7 +34,10 @@
             for(const account of row.coverage?.accounts || []) accounts.set(account.username,account);
             for(const post of row.posts || []) if(post.day.startsWith(month)) posts.set(post.username+'/'+post.id,post);
         }
-        for(const account of stories.accounts || []) if(accounts.has(account.username)) storyAccounts.add(account.username);
+        for(const account of stories.accounts || []) if(accounts.has(account.username)) {
+            storyAccounts.add(account.username);
+            if(['received','no_active_stories'].includes(account.status))storyVerified.add(account.username);else storyUnavailable.add(account.username);
+        }
         const byType={post:{received:0,matched:0,queued:0,unavailable:0},reel:{received:0,matched:0,queued:0,unavailable:0},story:{received:0,matched:0,queued:0,unavailable:0}};
         let visualMatched=0,textMatched=0,noMatch=0;
         for(const post of posts.values()) {
@@ -48,7 +51,7 @@
         const scanned=[...accounts.values()];
         return {dealers:rows.length,linked,accounts:accounts.size,feedChecked:scanned.filter(a=>a.checked).length,
             feedPending:scanned.filter(a=>a.pending).length,feedRateLimited:scanned.filter(a=>a.issue==='rate').length,
-            feedUnavailable:scanned.filter(a=>a.issue==='profile').length,storiesTouched:storyAccounts.size,
+            feedUnavailable:scanned.filter(a=>a.issue==='profile').length,storiesTouched:storyAccounts.size,storiesVerified:storyVerified.size,storiesUnavailable:storyUnavailable.size,
             received:posts.size,matched:[...posts.values()].filter(p=>p.ideal).length,credits:credits([...posts.values()]),
             visualMatched,textMatched,noMatch,byType};
     }

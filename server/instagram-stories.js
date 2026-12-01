@@ -2,7 +2,12 @@
 const {handles,handle}=require('../public/instagram-accounts');
 const {cdnUrl,brandInCaption}=require('./instagram-feed');
 const ACTOR='first-penguin~instagram-stories-scraper';
-const PILOT='apify-stories-pilot-v1';
+const MONITOR='apify-stories-monitor-v2';
+const BATCH_SIZE=10, MAX_ITEMS=50, MAX_USD=0.20, INTERVAL=4*3600000;
+const successful=new Set(['received','no_active_stories']);
+const quotaErrors=new Set(['not-enough-usage-to-run-paid-actor','apify-plan-required-to-use-paid-actor','monthly-usage-limit-too-low','no-payment-method-available','apify_http_402','limit-reached']);
+const authErrors=new Set(['invalid-token','token-not-provided','insufficient-permissions','apify_http_401','apify_http_403','store-terms-not-accepted']);
+const {randomUUID}=require('node:crypto');
 const terminal=new Set(['SUCCEEDED','FAILED','ABORTED','TIMED-OUT']);
 
 function normalizeItems(items,usernames,now=new Date()) {
@@ -35,103 +40,154 @@ function normalizeItems(items,usernames,now=new Date()) {
     }
     return {posts:[...posts.values()],accounts:[...states].map(([username,status])=>({username,status,checkedAt:now})),rejected};
 }
-function install({mongoose,Dealer,getWorkingDealerFilter,archive,app,requireAdmin,summarize}) {
+// Prioritize accounts that have not been reached, then the oldest checks.
+// Every unique public dealer handle belongs to each cycle, without a city limit.
+function cycleHandles(dealers,accounts=[]){
+    const last=new Map(accounts.map(a=>[a.username,a]));
+    return [...new Set(dealers.flatMap(handles))].sort((a,b)=>{
+        const x=last.get(a),y=last.get(b);
+        const rank=v=>v ? successful.has(v.status) ? 2 : 1 : 0;
+        return rank(x)-rank(y) || (+new Date(x?.checkedAt||0)-+new Date(y?.checkedAt||0)) || a.localeCompare(b);
+    });
+}
+function mergeAccounts(previous,updates){
+    const result=new Map(previous.map(a=>[a.username,a]));
+    for(const account of updates)result.set(account.username,account);
+    return [...result.values()];
+}
+function cycleProgress(accounts,targets,startedAt){
+    const allowed=new Set(targets), since=+new Date(startedAt||0);
+    const scanned=accounts.filter(a=>allowed.has(a.username)&&since>0&&+new Date(a.checkedAt)>=since);
+    return {target:allowed.size,attempted:scanned.length,verified:scanned.filter(a=>successful.has(a.status)).length,
+        unavailable:scanned.filter(a=>!successful.has(a.status)).length};
+}
+function batchInput(usernames){
+    return {usernames:usernames.slice(0,BATCH_SIZE),includeStories:true,includeHighlights:false,saveMedia:false,maxItems:MAX_ITEMS,statusRows:true,monitor:false};
+}
+function retryPause(error){
+    if(quotaErrors.has(error)||authErrors.has(error))return 24*3600000;
+    if(error==='apify_http_429'||error==='rate-limit-exceeded'||error==='too-many-requests')return 3600000;
+    return INTERVAL;
+}
+function install({mongoose,Dealer,getWorkingDealerFilter,archive,app,requireAdmin}) {
     const schema=new mongoose.Schema({_id:String,state:String,runId:String,datasetId:String,usernames:[String],
-        leaseUntil:Date,startedAt:Date,finishedAt:Date,error:String,received:Number,rejected:Number,costUsd:Number,retries:{type:Number,default:0},
-        recognitionReported:Boolean,recognition:{total:Number,matched:Number,pending:Number,unavailable:Number},accounts:[{_id:false,username:String,status:String,checkedAt:Date}]});
+        leaseUntil:Date,leaseId:String,startedAt:Date,finishedAt:Date,error:String,received:Number,rejected:Number,costUsd:Number,retries:{type:Number,default:0},
+        recognitionReported:Boolean,recognition:{total:Number,matched:Number,pending:Number,unavailable:Number},accounts:[{_id:false,username:String,status:String,checkedAt:Date}],
+        cycleTargets:[String],remaining:[String],nextRunAt:Date,cyclePartial:Boolean,costUnknown:Boolean});
     const Job=mongoose.model('InstagramStoriesJob',schema);
     let busy=false;
     const configured=()=>Boolean(process.env.APIFY_TOKEN?.trim());
     async function request(path,options={}) {
         const response=await fetch('https://api.apify.com/v2/'+path,{...options,redirect:'error',signal:AbortSignal.timeout(25000),
             headers:{Authorization:'Bearer '+process.env.APIFY_TOKEN.trim(),'Content-Type':'application/json'}});
-        if(!response.ok) {
+        if(!response.ok){
             const body=await response.json().catch(()=>({}));
-            const known=new Set(['invalid-token','token-not-provided','insufficient-permissions','not-enough-usage-to-run-paid-actor',
-                'apify-plan-required-to-use-paid-actor','store-terms-not-accepted','max-total-charge-usd-below-minimum','actor-not-found']);
-            const code=known.has(body.error?.type)?body.error.type:'apify_http_'+response.status;
-            throw Error(code);
+            const known=new Set([...quotaErrors,...authErrors,'max-total-charge-usd-below-minimum','actor-not-found','invalid-input','rate-limit-exceeded','too-many-requests']);
+            throw Error(known.has(body.error?.type)?body.error.type:'apify_http_'+response.status);
         }
         return response.json();
     }
     async function status(usernames) {
-        const job=await Job.findById(PILOT).lean();
-        return {configured:configured(),mode:'pilot',state:job?.state || 'waiting',startedAt:job?.startedAt || null,
-            finishedAt:job?.finishedAt || null,received:job?.received || 0,rejected:job?.rejected || 0,
-            error:job?.error || '',costUsd:job?.costUsd ?? null,recognition:job?.recognition || null,
-            accounts:(job?.accounts || []).filter(a=>!usernames || usernames.includes(a.username)).map(a=>({username:a.username,status:a.status,checkedAt:a.checkedAt}))};
+        const job=await Job.findById(MONITOR).lean();
+        const allowed=usernames ? new Set(usernames):null;
+        const targets=(job?.cycleTargets||usernames||[]).filter(u=>!allowed||allowed.has(u));
+        const accounts=(job?.accounts||[]).filter(a=>!allowed||allowed.has(a.username));
+        return {configured:configured(),mode:'automatic',state:job?.state||'waiting',startedAt:job?.startedAt||null,
+            finishedAt:job?.finishedAt||null,nextRunAt:job?.nextRunAt||null,intervalHours:4,
+            received:job?.received||0,rejected:job?.rejected||0,error:job?.error||'',
+            costUsd:job?.costUnknown?null:job?.costUsd??null,progress:cycleProgress(accounts,targets,job?.startedAt),
+            accounts:accounts.map(a=>({username:a.username,status:a.status,checkedAt:a.checkedAt}))};
     }
-    async function tick() {
-        if(busy || !configured() || mongoose.connection.readyState!==1) return;
+    async function tick(){
+        if(busy||!configured()||mongoose.connection.readyState!==1)return;
         busy=true;
-        let claimed=false,activeRun=false,retries=0;
-        try {
-            await Job.updateOne({_id:PILOT,state:'starting',leaseUntil:{$lt:new Date(Date.now()-300000)}},{$set:{state:'failed',error:'request_failed',finishedAt:new Date()}});
-            await Job.updateOne({_id:PILOT},{$setOnInsert:{state:'waiting'}},{upsert:true});
-            const now=new Date();
-            const job=await Job.findOneAndUpdate({_id:PILOT,state:{$in:['waiting','running']},$or:[{leaseUntil:{$exists:false}},{leaseUntil:{$lt:now}}]},
-                {$set:{leaseUntil:new Date(+now+60000)}},{new:true}).lean();
-            if(!job) {
-                const finished=await Job.findOne({_id:PILOT,state:{$in:['completed','partial']},recognitionReported:{$ne:true}}).lean();
-                if(finished && summarize) {
-                    const result=await summarize(finished.usernames);
-                    const changed=['total','matched','pending','unavailable'].some(key=>finished.recognition?.[key]!==result[key]);
-                    await Job.updateOne({_id:PILOT},{$set:{recognition:result,recognitionReported:!result.pending}});
-                    if(changed) console.info('Instagram stories recognition total='+result.total+' matched='+result.matched+' pending='+result.pending+' unavailable='+result.unavailable);
+        let job,leaseId,activeRun=false;
+        const now=new Date();
+        const release={$unset:{leaseUntil:1,leaseId:1}};
+        const save=update=>Job.updateOne({_id:MONITOR,leaseId},update);
+        try{
+            // A lost response while launching an external paid run is not retried immediately.
+            await Job.updateOne({_id:MONITOR,state:'starting',leaseUntil:{$lt:now}},
+                {$set:{state:'failed',error:'launch_uncertain',finishedAt:now,nextRunAt:new Date(+now+INTERVAL)},...release});
+            await Job.updateOne({_id:MONITOR},{$setOnInsert:{state:'idle'}},{upsert:true});
+            leaseId=randomUUID();
+            job=await Job.findOneAndUpdate({_id:MONITOR,state:{$ne:'starting'},
+                $and:[{$or:[{leaseUntil:{$exists:false}},{leaseUntil:{$lt:now}}]},
+                    {$or:[{nextRunAt:{$exists:false}},{nextRunAt:null},{nextRunAt:{$lte:now}}]}]},
+                {$set:{leaseId,leaseUntil:new Date(+now+300000)}},{new:true}).lean();
+            if(!job)return;
+            activeRun=job.state==='running';
+            if(!activeRun){
+                if(job.state!=='waiting'||!job.remaining?.length){
+                    const dealers=await Dealer.find(getWorkingDealerFilter({$or:[{instagram:{$type:'string',$ne:''}},{'instagram_extra.0':{$exists:true}}]})).select('instagram instagram_extra').lean();
+                    const targets=cycleHandles(dealers,job.accounts||[]);
+                    if(!targets.length){await save({$set:{state:'idle',cycleTargets:[],remaining:[],accounts:[],nextRunAt:new Date(+now+INTERVAL)},...release});return;}
+                    const targetSet=new Set(targets);
+                    job={...job,cycleTargets:targets,remaining:targets,accounts:(job.accounts||[]).filter(a=>targetSet.has(a.username)),startedAt:now};
+                    const init=await save({$set:{state:'waiting',cycleTargets:targets,remaining:targets,accounts:job.accounts,startedAt:now,
+                        finishedAt:null,error:'',received:0,rejected:0,costUsd:0,costUnknown:false,cyclePartial:false,retries:0,nextRunAt:null}});
+                    if(!init.matchedCount)return;
                 }
-                return;
-            }
-            claimed=true;
-            activeRun=job.state==='running';retries=job.retries || 0;
-            if(job.state==='waiting') {
-                // Saving the token authorizes this one bounded pilot. Persist before starting it so a lost response cannot launch twice.
-                await request('users/me');
-                let dealers=await Dealer.find(getWorkingDealerFilter({city:/астана/i})).select('instagram instagram_extra').sort({_id:1}).limit(50).lean();
-                let usernames=[...new Set(dealers.flatMap(handles))].slice(0,3);
-                if(!usernames.length) {
-                    dealers=await Dealer.find(getWorkingDealerFilter({instagram:{$type:'string',$ne:''}})).select('instagram instagram_extra').sort({_id:1}).limit(50).lean();
-                    usernames=[...new Set(dealers.flatMap(handles))].slice(0,3);
-                }
-                if(!usernames.length) throw Error('no_dealer_accounts');
-                await Job.updateOne({_id:PILOT},{$set:{state:'starting',startedAt:now,usernames}});
-                console.info('Instagram stories pilot starting accounts='+usernames.length+' maxItems=10 maxUsd=0.05');
-                const result=await request('acts/'+ACTOR+'/runs?build=0.1.13&timeout=180&memory=256&maxTotalChargeUsd=0.05',{method:'POST',body:JSON.stringify({
-                    usernames,includeStories:true,includeHighlights:false,saveMedia:false,maxItems:10,statusRows:true,monitor:false})});
-                if(!result.data?.id) throw Error('invalid_run_response');
-                await Job.updateOne({_id:PILOT},{$set:{state:'running',runId:result.data.id,usernames},$unset:{leaseUntil:1}});
+                const input=batchInput(job.remaining);
+                const usernames=input.usernames,remaining=job.remaining.slice(usernames.length);
+                // Persist the launch intent before POST; never start a second run with this lease.
+                const launch=await save({$set:{state:'starting',usernames,remaining,retries:0,error:''},$unset:{runId:1,datasetId:1}});
+                if(!launch.matchedCount)return;
+                const result=await request('acts/'+ACTOR+'/runs?build=0.1.13&timeout=180&memory=256&maxTotalChargeUsd='+MAX_USD,
+                    {method:'POST',body:JSON.stringify(input)});
+                if(!result.data?.id)throw Error('invalid_run_response');
+                await save({$set:{state:'running',runId:result.data.id},...release});
+                console.info('Instagram stories monitor batch started accounts='+usernames.length+' remaining='+remaining.length);
                 return;
             }
             const {data:run}=await request('actor-runs/'+encodeURIComponent(job.runId));
-            if(!run || !terminal.has(run.status)) {
-                await Job.updateOne({_id:PILOT},{$unset:{leaseUntil:1}});return;
-            }
-            if(!run.defaultDatasetId) throw Error('missing_dataset');
+            if(!run||!terminal.has(run.status)){await save(release);return;}
+            if(!run.defaultDatasetId)throw Error('missing_dataset');
+            // Bound the provider dataset read. 50 story rows + 10 status rows fit comfortably.
             const items=await request('datasets/'+encodeURIComponent(run.defaultDatasetId)+'/items?format=json&clean=true&limit=100');
-            const result=normalizeItems(items,job.usernames,now);
+            const reference=new Date(run.finishedAt||now);
+            const result=normalizeItems(items,job.usernames,Number.isFinite(+reference)?reference:now);
             const grouped=new Map();
-            for(const post of result.posts) {if(!grouped.has(post.username)) grouped.set(post.username,[]);grouped.get(post.username).push(post);}
-            for(const [username,posts] of grouped) await archive(username,posts);
-            const state=run.status==='SUCCEEDED' && !result.rejected && result.accounts.every(a=>['received','no_active_stories','private','not_found'].includes(a.status)) && result.posts.length<10 ? 'completed':'partial';
-            await Job.updateOne({_id:PILOT},{$set:{state,received:result.posts.length,rejected:result.rejected,accounts:result.accounts,
-                costUsd:Number.isFinite(run.usageTotalUsd)?run.usageTotalUsd:null,finishedAt:now,datasetId:run.defaultDatasetId},$unset:{leaseUntil:1}});
-            console.info('Instagram stories pilot '+state+' received='+result.posts.length+' rejected='+result.rejected+' costUsd='+(Number.isFinite(run.usageTotalUsd)?run.usageTotalUsd:'unknown')+' accountStates='+result.accounts.map(a=>a.status).join(','));
-        } catch(error) {
-            // Never include a request URL, authorization header or provider response in logs.
-            const safe=/^(?:invalid-token|token-not-provided|insufficient-permissions|not-enough-usage-to-run-paid-actor|apify-plan-required-to-use-paid-actor|store-terms-not-accepted|max-total-charge-usd-below-minimum|actor-not-found|apify_http_\d{3}|invalid_dataset|invalid_run_response|missing_dataset|no_dealer_accounts)$/.test(error.message) ? error.message : 'request_failed';
-            if(activeRun && retries<5 && !['invalid-token','token-not-provided','insufficient-permissions'].includes(safe)) {
-                await Job.updateOne({_id:PILOT},{$set:{leaseUntil:new Date(Date.now()+60000)},$inc:{retries:1}});
-                return;
-            }
-            if(claimed) await Job.updateOne({_id:PILOT},{$set:{state:'failed',error:safe,finishedAt:new Date()},$unset:{leaseUntil:1}});
-            console.warn('Instagram stories pilot failed '+safe);
-        } finally {busy=false;}
+            for(const post of result.posts){if(!grouped.has(post.username))grouped.set(post.username,[]);grouped.get(post.username).push(post);}
+            for(const [username,posts] of grouped)await archive(username,posts);
+            // A full result cap is not proof of complete coverage. Preserve returned media and mark the batch partial.
+            const capped=result.posts.length>=MAX_ITEMS||items.length>=100;
+            const updates=result.accounts.map(a=>({...a,checkedAt:now,status:(capped||run.status!=='SUCCEEDED')&&a.status==='received'?'partial':a.status}));
+            const accounts=mergeAccounts(job.accounts||[],updates);
+            const partial=Boolean(job.cyclePartial||run.status!=='SUCCEEDED'||result.rejected||capped||updates.some(a=>!successful.has(a.status)));
+            const remaining=job.remaining||[],more=remaining.length>0;
+            const cost=Number.isFinite(run.usageTotalUsd)&&run.usageTotalUsd>=0?run.usageTotalUsd:null;
+            const endState=more?'waiting':partial?'partial':'completed';
+            const nextRunAt=more?null:new Date(Math.max(+new Date(job.startedAt)+INTERVAL,+now+60000));
+            await save({$set:{state:endState,accounts,cyclePartial:partial,received:(job.received||0)+result.posts.length,
+                rejected:(job.rejected||0)+result.rejected,costUsd:(job.costUsd||0)+(cost||0),
+                costUnknown:Boolean(job.costUnknown||cost===null),finishedAt:more?null:now,nextRunAt,retries:0,datasetId:run.defaultDatasetId},...release});
+            console.info('Instagram stories monitor '+endState+' batchReceived='+result.posts.length+' remaining='+remaining.length+
+                ' progress='+JSON.stringify(cycleProgress(accounts,job.cycleTargets||[],job.startedAt)));
+        }catch(error){
+            // No tokens, external response bodies, URLs or dealer names in logs.
+            const safe=quotaErrors.has(error.message)||authErrors.has(error.message)||
+                /^(?:apify_http_\d{3}|max-total-charge-usd-below-minimum|actor-not-found|invalid-input|rate-limit-exceeded|too-many-requests|invalid_dataset|invalid_run_response|missing_dataset)$/.test(error.message)
+                ?error.message:'request_failed';
+            try{
+                if(job){
+                    if(activeRun&&!quotaErrors.has(safe)&&!authErrors.has(safe)&&(job.retries||0)<5){
+                        await save({$set:{leaseUntil:new Date(Date.now()+(retryPause(safe)===3600000?3600000:60000)),error:safe},$inc:{retries:1}});
+                    }else{
+                        await save({$set:{state:quotaErrors.has(safe)?'quota_paused':authErrors.has(safe)?'auth_paused':'failed',
+                            error:safe,finishedAt:new Date(),nextRunAt:new Date(Date.now()+retryPause(safe))},...release});
+                    }
+                }
+            }catch(_){}
+            console.warn('Instagram stories monitor interrupted '+safe);
+        }finally{busy=false;}
     }
     app.get('/api/admin/integrations/instagram/stories',requireAdmin,async(req,res)=>{
-        try {res.json(await status());}catch(_) {res.status(503).json({error:'Не удалось проверить сбор сторис'});}
+        try{res.json(await status());}catch(_){res.status(503).json({error:'Не удалось проверить сбор сторис'});}
     });
-    console.info('Instagram stories integration configured='+configured()+' mode=pilot');
+    console.info('Instagram stories integration configured='+configured()+' mode=automatic');
     setTimeout(tick,12000).unref();
     setInterval(tick,20000).unref();
     return {status,tick};
 }
-module.exports={normalizeItems,install};
+module.exports={normalizeItems,install,cycleHandles,mergeAccounts,cycleProgress,batchInput,retryPause};

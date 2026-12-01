@@ -374,14 +374,14 @@ document.addEventListener('DOMContentLoaded', () => {
             visualPending ? 'Ленты загружены. Часть фото и видео ожидает распознавания или недоступна для проверки.' : 'Ленты проверены. Зачёт — одна публикация IDEAL FLOOR за день на каждой странице.';
         el('batch').disabled=!accounts.size || data.connection?.connected===false;
         renderAudit(rows);
-        renderStories();
+        renderStories(rows);
         renderConnection();
     }
     function renderAudit(rows) {
         const report=InstagramAccounts.audit(rows,data.month,data.stories);
         el('audit-accounts').textContent='Instagram указан у '+report.linked+' из '+report.dealers+' дилеров · '+report.accounts+' страниц. '+
             'Лента за месяц проверена у '+report.feedChecked+' из '+report.accounts+' страниц. '+
-            (data.stories?.configured ? 'Пробный сбор сторис затронул '+report.storiesTouched+' из '+report.accounts+' страниц.' : 'Сбор сторис не подключён.');
+            (data.stories?.configured ? 'Сторис: подтверждена проверка '+report.storiesVerified+' из '+report.accounts+' страниц; частично или недоступно '+report.storiesUnavailable+'.' : 'Сбор сторис не подключён.');
         el('audit-rows').replaceChildren(...Object.entries(report.byType).map(([type,values])=>{
             const tr=elem('tr');
             for(const value of [{post:'Посты',reel:'Reels',story:'Сторис'}[type],values.received,values.matched,values.queued,values.unavailable]) tr.append(elem('td',value));
@@ -390,19 +390,23 @@ document.addEventListener('DOMContentLoaded', () => {
         el('audit-media').textContent='Совпадения по тексту и артикулам · '+report.textMatched+'. По изображениям и кадрам · '+report.visualMatched+'. '+
             'На проверенных фото и выбранных кадрах совпадений не найдено · '+report.noMatch+'.';
     }
-    function renderStories() {
+    function renderStories(rows) {
         const stories=data.stories;
         el('stories-status').hidden=!stories?.configured;
-        if(!stories?.configured) return;
-        const labels={waiting:'Подготовка теста',starting:'Запускается тест',running:'Идёт тест',completed:'Тест завершён',partial:'Получена часть данных',failed:'Сбор требует проверки'};
-        el('stories-state').textContent=labels[stories.state] || 'Подготовка';
-        el('stories-note').textContent='Сторис · '+(stories.startedAt ? 'с '+checkedDate.format(new Date(stories.startedAt)) : 'подключение готовится')+
-            '. Найденные сторис учитываются вместе с постами и Reels. Полная история сторис за месяц пока не собрана.';
-        if(stories.recognition) {
-            const r=stories.recognition;
-            el('stories-note').textContent+=' Распознано с IDEAL FLOOR: '+r.matched+'. Ожидают проверки: '+r.pending+'.';
-        }
-        if(data.canManageConnection && stories.error) el('stories-note').textContent+=' Код проверки: '+stories.error+'.';
+        if(!stories?.configured)return;
+        const labels={idle:'Ожидание следующего сбора',waiting:'В очереди',starting:'Запуск пакета',running:'Автоматическая проверка',
+            completed:'Цикл завершён',partial:'Цикл завершён частично',failed:'Временный сбой',quota_paused:'Лимит Apify — сбор приостановлен',auth_paused:'Требуется проверка доступа Apify'};
+        el('stories-state').textContent=labels[stories.state]||'Подготовка';
+        const handles=new Set(rows.flatMap(r=>r.usernames||[])),cycle=(stories.accounts||[]).filter(a=>handles.has(a.username)&&stories.startedAt&&+new Date(a.checkedAt)>=+new Date(stories.startedAt));
+        const verified=cycle.filter(a=>['received','no_active_stories'].includes(a.status)).length;
+        const report=InstagramAccounts.audit(rows,data.month,stories),media=report.byType.story;
+        const time=v=>v?checkedDate.format(new Date(v)):'—';
+        el('stories-note').textContent='Автосбор каждые 4 часа · текущий цикл: '+cycle.length+' / '+handles.size+' страниц обработано, '+verified+' подтверждено, '+(cycle.length-verified)+' частично или недоступно. '+
+            'Начало: '+time(stories.startedAt)+'. '+(stories.nextRunAt?'Следующий цикл: '+time(stories.nextRunAt)+'. ':'')+
+            'За выбранный месяц: '+media.received+' сторис, IDEAL FLOOR: '+media.matched+', ожидают распознавания: '+media.queued+'. '+
+            'История сторис до включения регулярного мониторинга может быть неполной.';
+        if(data.canManageConnection&&stories.costUsd!=null)el('stories-note').textContent+=' Стоимость текущего цикла: $'+Number(stories.costUsd).toFixed(3)+'.';
+        if(data.canManageConnection&&stories.error)el('stories-note').textContent+=' Код проверки: '+stories.error+'.';
     }
     function renderConnection() {
         const state=data.connection?.state;
@@ -543,6 +547,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const checkingFeed=data.connection?.connected!==false && (Boolean(data.connection?.pausedUntil) || data.rows.some(row=>row.coverage?.pending));
         const checkingMedia=data.rows.some(row=>row.posts.some(p=>!p.ideal && p.day.startsWith(data.month) && p.visual?.status==='queued'));
         if(collectingStories || checkingFeed || checkingMedia) refreshTimer=setTimeout(()=>load(true),45000);
+        else if(data.stories?.configured || data.connection?.connected) refreshTimer=setTimeout(()=>load(true),120000);
     }
     async function load(quiet=false) {
         quiet=quiet===true && data?.month===el('month').value;

@@ -179,7 +179,7 @@ function install(options) {
 
     // Advance even after an inaccessible profile; retry on the next rotation.
     const Rotation = mongoose.model('InstagramReportRotation', new mongoose.Schema({
-        _id: String, lastDealer: mongoose.Schema.Types.ObjectId
+        _id: String, lastDealer: mongoose.Schema.Types.ObjectId, queuedMonth:String
     }));
     let running = false;
     let pausedUntil = 0;
@@ -216,12 +216,19 @@ function install(options) {
                 migrated = true;
             }
             if (!await checkAccess(await getConnection())) return;
-            await continuePending();
             const month=localMonth(new Date());
             const filter = getWorkingDealerFilter({ $or: [
                 { instagram: { $type:'string', $ne:'' } }, { 'instagram_extra.0': { $exists:true } }
             ] });
-            const cursor = (await Rotation.findById('dealers').lean())?.lastDealer;
+            const rotation=await Rotation.findById('dealers').lean();
+            if(rotation?.queuedMonth!==month){
+                const dealers=await Dealer.find(filter).select('instagram instagram_extra').lean();
+                const queued=await queueDealers(dealers,month,true);
+                await Rotation.updateOne({_id:'dealers'},{$set:{queuedMonth:month}},{upsert:true});
+                console.info('Instagram automatic monthly queue accounts='+queued+' month='+month);
+            }
+            await continuePending();
+            const cursor = rotation?.lastDealer;
             const query = cursor ? { $and: [filter, { _id: { $gt: cursor } }] } : filter;
             const dealer = await Dealer.findOne(query).select('instagram instagram_extra').sort({ _id: 1 }).lean();
             await Rotation.updateOne({ _id: 'dealers' }, { $set: { lastDealer: dealer?._id || null } }, { upsert: true });
@@ -245,7 +252,7 @@ function install(options) {
         setTimeout(tick,0).unref();
     }
 
-    async function queueDealers(dealers,month) {
+    async function queueDealers(dealers,month,onlyMissing=false) {
         const byHandle=new Map();
         for (const d of dealers) for (const username of dealerHandles(d)) byHandle.set(username,String(d._id));
         const entries=[...byHandle];
@@ -254,10 +261,10 @@ function install(options) {
         // Insert missing keys, then queue only idle scans. Keep busy cursors and rate-limit backoff.
         await Scan.bulkWrite(entries.map(([username])=>({updateOne:{filter:{username,month},
             update:{$setOnInsert:{username,month,revision:0}},upsert:true}})));
-        await Scan.bulkWrite(entries.map(([username,dealerId])=>({updateOne:{filter:{username,month,pending:{$ne:true}},
+        const queued=await Scan.bulkWrite(entries.map(([username,dealerId])=>({updateOne:{filter:{username,month,pending:{$ne:true},...(onlyMissing?{checkedAt:null}: {})},
             update:{$set:{dealerId,pending:true,after:'',ranged:true,skipped:0,issue:'',startedAt:now,retryAt:now},$inc:{revision:1}}}})));
         setTimeout(tick,0).unref();
-        return entries.length;
+        return queued.modifiedCount||0;
     }
 
     app.post('/api/instagram/report/check-month',requirePermission('can_view_dealers'),async(req,res)=>{

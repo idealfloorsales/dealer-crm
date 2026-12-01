@@ -28,3 +28,104 @@ test('stories share the account-day credit with posts, while different accounts 
  assert.equal(posts[1].ideal,false);assert.equal(posts[0].kind,'story');
  assert.ok(!JSON.stringify(posts).includes('cdninstagram'));
 });
+
+const {cycleHandles,mergeAccounts,cycleProgress,batchInput,retryPause}=require('../server/instagram-stories');
+test('full dealer cycles include every unique handle, irrespective of city',()=>{
+ const dealers=Array.from({length:75},(_,i)=>({city:i%2?'Астана':'Актобе',instagram:'dealer'+i,instagram_extra:i===1?['dealer0']:[]}));
+ const handles=cycleHandles(dealers,[{username:'dealer0',status:'received',checkedAt:now}]);
+ assert.equal(handles.length,75);assert.equal(handles.at(-1),'dealer0');
+ const batches=[];for(let i=0;i<handles.length;i+=10)batches.push(batchInput(handles.slice(i)));
+ assert.equal(batches.length,8);assert.equal(batches.at(-1).usernames.length,5);
+ assert.deepEqual(batches.flatMap(b=>b.usernames).sort(),handles.slice().sort());
+ assert.ok(batches.every(b=>b.usernames.length<=10&&b.maxItems===50&&!b.saveMedia&&!b.includeHighlights));
+});
+test('progress counts unavailable separately and never counts earlier cycles as fresh',()=>{
+ const old=new Date(+now-3600000);
+ const merged=mergeAccounts([{username:'a',status:'received',checkedAt:old},{username:'b',status:'received',checkedAt:old}],
+   [{username:'a',status:'no_active_stories',checkedAt:now},{username:'c',status:'missing',checkedAt:now}]);
+ assert.equal(merged.length,3);
+ assert.deepEqual(cycleProgress(merged,['a','b','c','d'],now),{target:4,attempted:2,verified:1,unavailable:1});
+ assert.deepEqual(cycleProgress(merged,['c'],now),{target:1,attempted:1,verified:0,unavailable:1});
+});
+test('quota and authentication pauses are longer than transient errors',()=>{
+ assert.equal(retryPause('apify_http_402'),86400000);
+ assert.equal(retryPause('not-enough-usage-to-run-paid-actor'),86400000);
+ assert.equal(retryPause('invalid-token'),86400000);
+ assert.equal(retryPause('apify_http_429'),3600000);
+ assert.equal(retryPause('request_failed'),14400000);
+});
+
+const vm=require('node:vm');
+const fs=require('node:fs');
+const {createRequire}=require('node:module');
+function monitorHarness(count,failLaunch=false){
+ const source=fs.readFileSync(require.resolve('../server/instagram-stories'),'utf8');
+ let clock=+now,doc=null,sequence=0;
+ const launches=[],runs=new Map(),archived=[];
+ const copy=x=>x==null?x:structuredClone(x);
+ function apply(update){
+   Object.assign(doc,copy(update.$set||{}));
+   for(const key of Object.keys(update.$unset||{}))delete doc[key];
+   for(const [key,value] of Object.entries(update.$inc||{}))doc[key]=(doc[key]||0)+value;
+ }
+ const model={
+   findById(){return {lean:async()=>copy(doc)};},
+   async updateOne(filter,update,options={}){
+     if(!doc){if(options.upsert)doc={_id:filter._id,...copy(update.$setOnInsert||{})};return {matchedCount:0};}
+     if(filter.leaseId&&filter.leaseId!==doc.leaseId)return {matchedCount:0};
+     if(filter.state&&filter.state!==doc.state)return {matchedCount:0};
+     if(filter.leaseUntil&&!(+doc.leaseUntil<+filter.leaseUntil.$lt))return {matchedCount:0};
+     apply(update);return {matchedCount:1};
+   },
+   findOneAndUpdate(filter,update){
+     return {lean:async()=>{
+       if(!doc||doc.state==='starting'||(doc.leaseUntil&&+doc.leaseUntil>=clock)||(doc.nextRunAt&&+doc.nextRunAt>clock))return null;
+       apply(update);return copy(doc);
+     }};
+   }
+ };
+ const dealers=Array.from({length:count},(_,i)=>({instagram:'dealer'+i}));
+ const request=async(url,options)=>{
+   if(url.includes('/acts/')){
+     const input=JSON.parse(options.body);launches.push(input);
+     if(failLaunch)return {ok:false,status:402,json:async()=>({error:{type:'not-enough-usage-to-run-paid-actor'}})};
+     const id='run'+(++sequence);runs.set(id,input);
+     return {ok:true,json:async()=>({data:{id}})};
+   }
+   if(url.includes('/actor-runs/')){
+     const id=url.split('/').at(-1);
+     return {ok:true,json:async()=>({data:{status:'SUCCEEDED',defaultDatasetId:id,finishedAt:new Date(clock).toISOString(),usageTotalUsd:0.003}})};
+   }
+   const id=url.split('/datasets/')[1].split('/')[0],input=runs.get(id);
+   return {ok:true,json:async()=>input.usernames.map(username=>({username,status:'no_active_stories'}))};
+ };
+ const module={exports:{}};
+ const context={module,exports:module.exports,require:createRequire(require.resolve('../server/instagram-stories')),
+   process:{env:{APIFY_TOKEN:'test-token'}},console:{info(){},warn(){}},fetch:request,AbortSignal,
+   Date:class extends Date{constructor(...args){super(...(args.length?args:[clock]));}static now(){return clock;}},
+   setTimeout:()=>({unref(){}}),setInterval:()=>({unref(){}})};
+ vm.runInNewContext(source,context);
+ const monitor=module.exports.install({mongoose:{Schema:class{},model:()=>model,connection:{readyState:1}},
+   Dealer:{find:()=>({select:()=>({lean:async()=>dealers})})},getWorkingDealerFilter:x=>x,
+   archive:async(...args)=>archived.push(args),app:{get(){}},requireAdmin(){}});
+ return {monitor,launches,archived,advance:ms=>clock+=ms,document:()=>copy(doc)};
+}
+test('scheduler automatically completes the 75-account cycle and resumes only at the next interval',async()=>{
+ const h=monitorHarness(75);
+ for(let i=0;i<16;i++)await h.monitor.tick();
+ assert.equal(h.launches.length,8);assert.equal(h.launches.flatMap(x=>x.usernames).length,75);
+ let status=await h.monitor.status();
+ assert.equal(status.state,'completed');assert.equal(status.progress.verified,75);assert.equal(status.progress.target,75);
+ assert.ok(Math.abs(status.costUsd-0.024)<1e-9);
+ await h.monitor.tick();assert.equal(h.launches.length,8);
+ h.advance(4*3600000);await h.monitor.tick();assert.equal(h.launches.length,9);
+ status=await h.monitor.status();assert.equal(status.state,'running');assert.equal(status.progress.attempted,0);
+});
+test('provider quota refusal persists a pause and prevents repeated paid launches',async()=>{
+ const h=monitorHarness(75,true);
+ await h.monitor.tick();assert.equal(h.launches.length,1);
+ const status=await h.monitor.status();
+ assert.equal(status.state,'quota_paused');assert.equal(status.progress.attempted,0);
+ assert.equal(+new Date(status.nextRunAt)-+now,24*3600000);
+ h.advance(4*3600000);await h.monitor.tick();assert.equal(h.launches.length,1);
+});
