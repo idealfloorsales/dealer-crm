@@ -329,8 +329,8 @@
         }
     }
 
-    document.addEventListener('crm:employee-section-change', function(event){
-        if (event.detail && event.detail.section === 'templates' && !activeHtml && !loading) loadTemplate(activeKey);
+    window.addEventListener('crm:employee-section-change', function(event){
+        if (event.detail && ['management','templates'].includes(event.detail.section) && window.CRMAuth?.can('can_manage_users') && !activeHtml && !loading) loadTemplate(activeKey);
     });
 
     documentTabs.forEach(function(button){
