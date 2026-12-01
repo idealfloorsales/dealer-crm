@@ -28,3 +28,29 @@ test('stories share the account-day credit with posts, while different accounts 
  assert.equal(posts[1].ideal,false);assert.equal(posts[0].kind,'story');
  assert.ok(!JSON.stringify(posts).includes('cdninstagram'));
 });
+
+const {cycleHandles,mergeAccounts,cycleProgress,batchInput,retryPause}=require('../server/instagram-stories');
+test('full dealer cycles include every unique handle, irrespective of city',()=>{
+ const dealers=Array.from({length:75},(_,i)=>({city:i%2?'Астана':'Актобе',instagram:'dealer'+i,instagram_extra:i===1?['dealer0']:[]}));
+ const handles=cycleHandles(dealers,[{username:'dealer0',status:'received',checkedAt:now}]);
+ assert.equal(handles.length,75);assert.equal(handles.at(-1),'dealer0');
+ const batches=[];for(let i=0;i<handles.length;i+=10)batches.push(batchInput(handles.slice(i)));
+ assert.equal(batches.length,8);assert.equal(batches.at(-1).usernames.length,5);
+ assert.deepEqual(batches.flatMap(b=>b.usernames).sort(),handles.slice().sort());
+ assert.ok(batches.every(b=>b.usernames.length<=10&&b.maxItems===50&&!b.saveMedia&&!b.includeHighlights));
+});
+test('progress counts unavailable separately and never counts earlier cycles as fresh',()=>{
+ const old=new Date(+now-3600000);
+ const merged=mergeAccounts([{username:'a',status:'received',checkedAt:old},{username:'b',status:'received',checkedAt:old}],
+   [{username:'a',status:'no_active_stories',checkedAt:now},{username:'c',status:'missing',checkedAt:now}]);
+ assert.equal(merged.length,3);
+ assert.deepEqual(cycleProgress(merged,['a','b','c','d'],now),{target:4,attempted:2,verified:1,unavailable:1});
+ assert.deepEqual(cycleProgress(merged,['c'],now),{target:1,attempted:1,verified:0,unavailable:1});
+});
+test('quota and authentication pauses are longer than transient errors',()=>{
+ assert.equal(retryPause('apify_http_402'),86400000);
+ assert.equal(retryPause('not-enough-usage-to-run-paid-actor'),86400000);
+ assert.equal(retryPause('invalid-token'),86400000);
+ assert.equal(retryPause('apify_http_429'),3600000);
+ assert.equal(retryPause('request_failed'),14400000);
+});

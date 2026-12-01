@@ -14,7 +14,7 @@ jobs:
         with:
           node-version: '20'
       - name: Workspace regression checks
-        run: node --test test/workspace-navigation.test.js test/sales-summary.test.js
+        run: node --test test/workspace-navigation.test.js test/sales-summary.test.js test/instagram-stories.test.js test/instagram-coverage.test.js test/instagram-report.test.js
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.base.sha }}
