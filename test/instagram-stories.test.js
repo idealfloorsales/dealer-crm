@@ -47,12 +47,12 @@ test('progress counts unavailable separately and never counts earlier cycles as 
  assert.deepEqual(cycleProgress(merged,['a','b','c','d'],now),{target:4,attempted:2,verified:1,unavailable:1});
  assert.deepEqual(cycleProgress(merged,['c'],now),{target:1,attempted:1,verified:0,unavailable:1});
 });
-test('quota and authentication pauses are longer than transient errors',()=>{
+test('quota and authentication pause daily; rate limits retain hourly backoff',()=>{
  assert.equal(retryPause('apify_http_402'),86400000);
  assert.equal(retryPause('not-enough-usage-to-run-paid-actor'),86400000);
  assert.equal(retryPause('invalid-token'),86400000);
  assert.equal(retryPause('apify_http_429'),3600000);
- assert.equal(retryPause('request_failed'),14400000);
+ assert.equal(retryPause('request_failed'),86400000);
 });
 
 const vm=require('node:vm');
@@ -108,7 +108,7 @@ function monitorHarness(count,failLaunch=false){
  const monitor=module.exports.install({mongoose:{Schema:class{},model:()=>model,connection:{readyState:1}},
    Dealer:{find:()=>({select:()=>({lean:async()=>dealers})})},getWorkingDealerFilter:x=>x,
    archive:async(...args)=>archived.push(args),app:{get(){}},requireAdmin(){}});
- return {monitor,launches,archived,advance:ms=>clock+=ms,document:()=>copy(doc)};
+ return {monitor,launches,archived,advance:ms=>clock+=ms,document:()=>copy(doc),setNextRunAt:value=>{doc.nextRunAt=value;}};
 }
 test('scheduler automatically completes the 75-account cycle and resumes only at the next interval',async()=>{
  const h=monitorHarness(75);
@@ -118,7 +118,10 @@ test('scheduler automatically completes the 75-account cycle and resumes only at
  assert.equal(status.state,'completed');assert.equal(status.progress.verified,75);assert.equal(status.progress.target,75);
  assert.ok(Math.abs(status.costUsd-0.024)<1e-9);
  await h.monitor.tick();assert.equal(h.launches.length,8);
- h.advance(4*3600000);await h.monitor.tick();assert.equal(h.launches.length,9);
+ assert.equal(status.intervalHours,24);
+ h.advance(4*3600000);await h.monitor.tick();assert.equal(h.launches.length,8);
+ h.advance(19*3600000);await h.monitor.tick();assert.equal(h.launches.length,8);
+ h.advance(3600000);await h.monitor.tick();assert.equal(h.launches.length,9);
  status=await h.monitor.status();assert.equal(status.state,'running');assert.equal(status.progress.attempted,0);
 });
 test('provider quota refusal persists a pause and prevents repeated paid launches',async()=>{
@@ -128,4 +131,17 @@ test('provider quota refusal persists a pause and prevents repeated paid launche
  assert.equal(status.state,'quota_paused');assert.equal(status.progress.attempted,0);
  assert.equal(+new Date(status.nextRunAt)-+now,24*3600000);
  h.advance(4*3600000);await h.monitor.tick();assert.equal(h.launches.length,1);
+});
+
+test('an existing four-hour deadline is migrated without launching an extra cycle',async()=>{
+ const h=monitorHarness(10);
+ await h.monitor.tick();await h.monitor.tick();
+ assert.equal(h.launches.length,1);
+ h.setNextRunAt(new Date(+now+4*3600000));
+ assert.equal(+new Date((await h.monitor.status()).nextRunAt),+now+86400000);
+ h.advance(4*3600000);await h.monitor.tick();
+ assert.equal(h.launches.length,1);
+ assert.equal(+new Date(h.document().nextRunAt),+now+86400000);
+ h.advance(20*3600000);await h.monitor.tick();
+ assert.equal(h.launches.length,2);
 });

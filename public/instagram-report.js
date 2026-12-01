@@ -401,7 +401,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const verified=cycle.filter(a=>['received','no_active_stories'].includes(a.status)).length;
         const report=InstagramAccounts.audit(rows,data.month,stories),media=report.byType.story;
         const time=v=>v?checkedDate.format(new Date(v)):'—';
-        el('stories-note').textContent='Автосбор каждые 4 часа · текущий цикл: '+cycle.length+' / '+handles.size+' страниц обработано, '+verified+' подтверждено, '+(cycle.length-verified)+' частично или недоступно. '+
+        el('stories-note').textContent=(stories.intervalHours===24?'Автосбор раз в сутки':'Автосбор каждые '+(stories.intervalHours||24)+' ч')+' · текущий цикл: '+cycle.length+' / '+handles.size+' страниц обработано, '+verified+' подтверждено, '+(cycle.length-verified)+' частично или недоступно. '+
             'Начало: '+time(stories.startedAt)+'. '+(stories.nextRunAt?'Следующий цикл: '+time(stories.nextRunAt)+'. ':'')+
             'За выбранный месяц: '+media.received+' сторис, IDEAL FLOOR: '+media.matched+', ожидают распознавания: '+media.queued+'. '+
             'История сторис до включения регулярного мониторинга может быть неполной.';
