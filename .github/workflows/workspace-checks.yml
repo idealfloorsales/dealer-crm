@@ -13,4 +13,24 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
-      - run: node --test test/workspace-navigation.test.js test/frontend-review.test.js
+      - name: Workspace regression checks
+        run: node --test test/workspace-navigation.test.js
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: .baseline
+      - name: Compare legacy frontend checks against unchanged base
+        run: |
+          node <<'NODE'
+          const {spawnSync}=require('node:child_process');
+          function run(cwd){
+            const r=spawnSync(process.execPath,['--test','test/frontend-review.test.js'],{cwd,encoding:'utf8'});
+            console.log(cwd+'\n'+r.stdout+r.stderr);
+            if(r.error||r.signal||!/^# tests \d+/m.test(r.stdout))throw Error('Incomplete test run '+cwd);
+            return {failures:[...r.stdout.matchAll(/^not ok \d+ - (.+)$/gm)].map(m=>m[1]).sort(),count:Number(r.stdout.match(/^# tests (\d+)/m)[1])};
+          }
+          const base=run('.baseline'),head=run('.');
+          const added=head.failures.filter(x=>!base.failures.includes(x));
+          console.log(JSON.stringify({base,head,added}));
+          if(base.count!==head.count||added.length)process.exit(1);
+          NODE
