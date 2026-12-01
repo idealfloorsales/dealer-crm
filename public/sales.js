@@ -639,13 +639,19 @@ document.addEventListener('DOMContentLoaded', () => {
         return selected.getFullYear() === today.getFullYear() && selected.getMonth() === today.getMonth();
     }
 
-    function buildDeviationCell(plan, fact, daysInMonth, currentDay) {
+    function buildDeviationCell(plan, fact, daysInMonth, currentDay, stableScreenLayout = false) {
         const planValue = Number(plan) || 0;
         const factValue = Number(fact) || 0;
+
+        const emptyRow = label => '<div class="summary-deviation-row is-neutral"><span>' + label + '</span><strong>—</strong><em>—</em></div>';
+        const isCurrent = isCurrentSelectedMonth();
+        const isFuture = !isCurrent && new Date(monthPicker.value + '-01T00:00:00') > new Date();
+        const comparisonLabel = !isCurrent && !isFuture ? 'Итог месяца к плану' : 'Прогноз к плану';
 
         if (!(planValue > 0)) {
             return '<div class="summary-deviation-cell">' +
                 '<div class="summary-deviation-main"><span>Осталось до плана</span><strong class="is-neutral">—</strong></div>' +
+                (stableScreenLayout ? '<div class="summary-deviation-lines">' + emptyRow('Темп к дате') + emptyRow(comparisonLabel) + '</div>' : '') +
                 '<small class="summary-deviation-note">Задайте месячный план, чтобы рассчитать темп и прогноз.</small>' +
             '</div>';
         }
@@ -659,9 +665,18 @@ document.addEventListener('DOMContentLoaded', () => {
             '<em>' + formatSigned(pct, '%') + '</em>' +
         '</div>';
 
-        if (!isCurrentSelectedMonth()) {
+        if (!isCurrent) {
             const resultDiff = factValue - planValue;
             const resultPct = (resultDiff / planValue) * 100;
+            if (stableScreenLayout) {
+                const label = resultDiff < -0.005 ? (isFuture ? 'Осталось до плана' : 'Недобор до плана') : resultDiff > 0.005 ? 'План перевыполнен на' : 'План выполнен';
+                return '<div class="summary-deviation-cell">' +
+                    '<div class="summary-deviation-main"><span>' + label + '</span><strong class="is-' + deviationTone(resultDiff) + '">' + fmt(Math.abs(resultDiff)) + ' м²</strong></div>' +
+                    '<div class="summary-deviation-lines">' + emptyRow('Темп к дате') +
+                        (isFuture ? emptyRow('Прогноз к плану') : row('Итог месяца к плану', resultDiff, resultPct)) + '</div>' +
+                    '<small class="summary-deviation-note">' + (isFuture ? 'Месяц ещё не начался. Темп и прогноз пока недоступны.' : 'Месяц завершён. Итог рассчитан по фактическим продажам.') + '</small>' +
+                    '</div>';
+            }
             return '<div class="summary-deviation-cell">' +
                 '<div class="summary-deviation-main">' +
                     '<span>Итог месяца к плану</span>' +
@@ -1129,7 +1144,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const level = percent >= 90 ? 'good' : percent >= 70 ? 'mid' : 'low';
             const planVal = plan !== 0 ? plan : '';
             const width = Math.min(percent, 100);
-            const deviationCell = buildDeviationCell(plan, factVal, daysInMonth, currentDay);
+            const deviationCell = buildDeviationCell(plan, factVal, daysInMonth, currentDay, true);
 
             return `<div class="summary-item ${isSubItem ? 'is-sub' : ''}">
                 <div class="summary-header">
