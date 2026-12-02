@@ -108,7 +108,7 @@ function install({mongoose,History,CompRef,env=process.env,fetcher=fetch,now=()=
     async function setEnabled(enabled,userId){
         if(enabled&&!configured())throw Error('missing_key');
         if(enabled)await ensureIndexes();
-        await settings.updateOne({_id:'settings'},{$set:{enabled,confirmedAt:now(),confirmedBy:String(userId)},$unset:{pausedUntil:1}},{upsert:true});
+        await settings.updateOne({_id:'settings'},{$set:{enabled,confirmedAt:now(),confirmedBy:String(userId)}},{upsert:true});
         return status();
     }
     async function canSample(post){

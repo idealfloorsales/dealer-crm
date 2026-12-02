@@ -5,6 +5,7 @@ const VISUAL_REVISION=2;
 const FRAME_STEP=0.5;
 const FRAME_BATCH=6;
 const {createLogoMatcher,readCompetitorPrint,mergeEvidence}=require('./instagram-competitor-vision');
+const {collector}=require('./instagram-gemini');
 
 async function download(value, maxBytes) {
     let url = cdnUrl(value);
@@ -204,7 +205,13 @@ if (require.main===module) process.once('message',async ({input,codes,directory,
     try {
         recognizer=await inspector(codes,competitors,logoCacheFile);
         const scan=competitors.length?analyzeMulti:analyze;
-        result=await scan(input,recognizer.inspect,directory,download,frames,remaining=>process.send({type:'checkpoint',remaining}));
+        const review=collector(input.wantGeminiSample===true);
+        const inspect=async(buffer,meta)=>{
+            await review.capture(buffer,meta);
+            return recognizer.inspect(buffer,meta);
+        };
+        result=await scan(input,inspect,directory,download,frames,remaining=>process.send({type:'checkpoint',remaining}));
+        if(review.samples.length)result.geminiSamples=review.samples;
     } finally {
         await recognizer?.close();
         process.send({type:'result',result},()=>process.disconnect());

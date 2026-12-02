@@ -42,10 +42,11 @@
                     <span id="ig-page-picker" hidden><label class="ig-sr" for="ig-page">Страница Facebook</label><select id="ig-page" class="form-select"></select><button type="button" id="ig-page-apply" class="ig-action">Выбрать страницу</button></span>
                 </div>
                 <div id="ig-stories-status" class="ig-stories-status" hidden><strong>Сторис <span id="ig-stories-state"></span></strong><small id="ig-stories-note"></small></div>
+                <div id="ig-gemini-status" class="ig-stories-status ig-gemini-status" hidden><strong>Gemini · ИИ-проверка <span id="ig-gemini-state"></span></strong><small id="ig-gemini-note"></small><div class="ig-gemini-actions"><a href="https://aistudio.google.com/projects" target="_blank" rel="noopener noreferrer">Проверить тариф в Google AI Studio</a><button type="button" id="ig-gemini-toggle" class="ig-action">Включить бесплатную проверку</button></div></div>
                 <div class="ig-toolbar">
                     <label>Город<select class="form-select" id="ig-city"></select></label>
                     <label>Дилер<select class="form-select" id="ig-dealer"></select></label>
-                    <label>Показать в списке<select class="form-select" id="ig-focus"><option value="">Всех дилеров</option><option value="near">7 подтверждённых зачётов</option><option value="silent">Образцы без публикаций</option><option value="rising">Растёт доля конкурентов</option><option value="unlisted">Конкуренты не внесены у дилера</option></select></label>
+                    <label>Показать в списке<select class="form-select" id="ig-focus"><option value="">Всех дилеров</option><option value="near">7 подтверждённых зачётов</option><option value="silent">Образцы без публикаций</option><option value="rising">Растёт доля конкурентов</option><option value="unlisted">Конкуренты не внесены у дилера</option><option value="ai-review">Находки Gemini для проверки</option></select></label>
                     <details class="ig-filters"><summary class="ig-action"><i class="bi bi-sliders2" aria-hidden="true"></i>Фильтры <span id="ig-filter-count"></span></summary>
                         <div class="ig-filter-grid"><label>Сектор<select class="form-select" id="ig-sector"></select></label><label>Ответственный<select class="form-select" id="ig-manager"></select></label><label>Коллекция<select class="form-select" id="ig-collection"></select></label></div>
                     </details>

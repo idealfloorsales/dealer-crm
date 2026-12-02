@@ -16,7 +16,7 @@ jobs:
         with:
           node-version: '20'
       - name: Workspace regression checks
-        run: node --test test/workspace-navigation.test.js test/sales-summary.test.js test/instagram-stories.test.js test/instagram-coverage.test.js test/instagram-report.test.js test/instagram-feed.test.js test/instagram-recognition-review.test.js test/instagram-competitor.test.js
+        run: node --test test/workspace-navigation.test.js test/sales-summary.test.js test/instagram-stories.test.js test/instagram-coverage.test.js test/instagram-report.test.js test/instagram-feed.test.js test/instagram-recognition-review.test.js test/instagram-competitor.test.js test/instagram-gemini.test.js
       - name: Test actual raster and video recognition
         run: |
           command -v ffmpeg >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)

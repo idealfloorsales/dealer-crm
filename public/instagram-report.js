@@ -100,8 +100,9 @@ document.addEventListener('DOMContentLoaded', () => {
             posts.length>0 || (row.hasMonthCheck ?? (row.checked && monthFormat.format(new Date(row.checked))===data.month));
         const outstanding=posts.filter(p=>!p.ideal && p.visual?.status!=='no_match');
         const queued=outstanding.filter(p=>p.visual?.status==='queued').length;
+        const aiCandidates=posts.filter(p=>p.geminiReview?.matches?.length);
         const known=feedKnown && !outstanding.length && !data.stories?.configured;
-        return {posts,earlier,own,productPosts,bySku,samples,silent,rivals,oldRivals,known,feedKnown,outstanding,queued,
+        return {posts,earlier,own,productPosts,bySku,samples,silent,rivals,oldRivals,known,feedKnown,outstanding,queued,aiCandidates,
             brands:groupPosts(rivals,p=>p.brands),unlistedBrands,rivalPending,rivalPartial,previousBrands:groupPosts(oldRivals,p=>p.brands),
             previousKnown:Boolean(row.previousCoverage?.total && row.previousCoverage.checked===row.previousCoverage.total),credits:InstagramAccounts.credits(posts),daily:row.daily.filter(p=>inScope(p.sku))};
     }
@@ -111,6 +112,7 @@ document.addEventListener('DOMContentLoaded', () => {
         switch (el('focus').value) {
             case 'silent': return s.known && s.silent.length>0;
             case 'near': return s.credits===7;
+            case 'ai-review': return s.aiCandidates.length>0;
             case 'unlisted':return data.canCompetitors&&s.unlistedBrands.size>0&&(!el('competitor').value||s.unlistedBrands.has(el('competitor').value));
             case 'rising': {
                 const current=s.posts.filter(p=>p.kind!=='story'),earlier=s.earlier.filter(p=>p.kind!=='story');
@@ -187,6 +189,14 @@ document.addEventListener('DOMContentLoaded', () => {
         line.append(time,link);
         const proof=post.manualConfirmed?'Подтверждено вручную':post.visual?.status==='matched' ? InstagramAccounts.visualLabel(post.visual) : '';
         if (detail || proof) line.append(elem('small',[proof,detail].filter(Boolean).join(' · ')));
+        const ai=post.geminiReview;
+        if(ai?.matches?.length){
+            const label=ai.matches.map(m=>m.brand+(m.method==='logo'?' · возможный логотип':' · возможная надпись')+
+                (m.source==='frame'&&Number.isFinite(m.seconds)?' · '+Math.floor(m.seconds/60)+':'+String(Math.floor(m.seconds%60)).padStart(2,'0'):'')).join('; ');
+            line.append(elem('small','Gemini: '+label+' — требуется подтверждение','ig-ai-candidate'));
+        }else if(review&&ai){
+            line.append(elem('small',({queued:'Gemini: в очереди',checked:'Gemini: нет новых кандидатов в выбранных кадрах',expired:'Gemini: срок хранения кадров истёк',unavailable:'Gemini: дополнительная проверка недоступна'})[ai.status]||'Gemini: статус неизвестен','ig-ai-candidate'));
+        }
         if(review&&data.canReview&&(!post.ideal||post.manualConfirmed)){
             const action=elem('button',post.manualConfirmed?'Снять подтверждение':'Подтвердить IDEAL FLOOR','ig-check ig-review-action');
             action.type='button';
@@ -345,6 +355,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const item=elem('span');item.append(elem('small',label),elem('strong',n));counts.append(item);
         }
         body.append(counts);
+        if(s.aiCandidates.length)body.append(disclosure('Gemini · находки для проверки',s.aiCandidates.length,s.aiCandidates.map(p=>source(p,'Выборочная ИИ-проверка, без автоматического зачёта',true)),'ig-disclosure ig-ai-findings'));
         if(s.posts.length&&!el('decor').value&&!el('collection').value){
             const all=s.posts.map(p=>source(p,p.ideal?(p.manualConfirmed?'':'IDEAL FLOOR'):
                 p.visual?.status==='no_match'?'Совпадений не найдено':InstagramAccounts.visualLabel(p.visual),true));
@@ -441,8 +452,38 @@ document.addEventListener('DOMContentLoaded', () => {
             }).length;
             rivalInfo.textContent='Конкуренты: '+recognized+' материалов с совпадениями · визуально проверено '+complete+' / '+materials.length+' · ожидают '+waiting+' · частично / недоступно '+unavailable+' · '+unlisted+' дилеров с брендами вне карточки.';
         }
+        renderGemini([...posts.values()]);
         renderStories(rows);
         renderConnection();
+    }
+    function renderGemini(posts){
+        const box=el('gemini-status'),summary=el('gemini-state'),note=el('gemini-note'),button=el('gemini-toggle');
+        if(!box)return;
+        const settings=data.gemini;
+        box.hidden=!settings;
+        if(!settings)return;
+        button.hidden=Boolean(settings.unavailable||!settings.configured);
+        const checked=posts.filter(p=>p.geminiReview?.status==='checked').length;
+        const candidates=posts.filter(p=>p.geminiReview?.matches?.length).length;
+        summary.textContent=settings.unavailable?'Статус недоступен':!settings.configured?'Ключ не настроен':!settings.enabled?'Ожидает включения':
+            settings.pausedUntil&&+new Date(settings.pausedUntil)>Date.now()?'Пауза по квоте / доступу':'Включён';
+        note.textContent=settings.unavailable?'Локальное распознавание продолжает работать.':
+            'Проверено в этой выборке: '+checked+' · кандидаты: '+candidates+' · очередь CRM: '+(settings.pending||0)+' · запросы сегодня: '+(settings.used||0)+' / '+(settings.dailyLimit||10)+
+            '. Только публичные посты и Reels, выбранные кадры. Google Free может использовать контент для улучшения продуктов. Находки не начисляют зачёт автоматически.';
+        if(settings.enabled&&settings.pausedUntil&&+new Date(settings.pausedUntil)>Date.now())note.textContent+=' Повтор после '+checkedDate.format(new Date(settings.pausedUntil))+'.';
+        button.textContent=settings.enabled?'Отключить Gemini':'Включить бесплатную проверку';
+        button.onclick=async()=>{
+            const enabled=!settings.enabled;
+            if(enabled&&!window.confirm('Подтверждаю, что проект ключа GEMINI_API_KEY в Google AI Studio сейчас на Free tier без подключённого платного биллинга. Разрешаю отправку выбранных кадров только публичных рекламных постов и Reels в Gemini. Находки требуют подтверждения.'))return;
+            button.disabled=true;
+            try{
+                const response=await fetch('/api/instagram/report/gemini-settings',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled,confirmedFreeTier:enabled})});
+                const result=await response.json().catch(()=>null);
+                if(!response.ok||!result)throw Error(result?.error||'Не удалось изменить настройку Gemini');
+                await load(true);
+            }catch(error){note.textContent=error.message||'Не удалось изменить настройку Gemini';}
+            finally{button.disabled=false;}
+        };
     }
     function renderAudit(rows) {
         const report=InstagramAccounts.audit(rows,data.month,data.stories);
@@ -614,7 +655,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if(!data || panel.hidden || document.hidden) return;
         const collectingStories=data.stories?.configured && ['waiting','starting','running'].includes(data.stories.state);
         const checkingFeed=data.connection?.connected!==false && (Boolean(data.connection?.pausedUntil) || data.rows.some(row=>row.coverage?.pending));
-        const checkingMedia=data.rows.some(row=>row.posts.some(p=>p.day.startsWith(data.month)&&((!p.ideal&&p.visual?.status==='queued')||p.competitorStatus==='queued')));
+        const checkingMedia=data.rows.some(row=>row.posts.some(p=>p.day.startsWith(data.month)&&((!p.ideal&&p.visual?.status==='queued')||p.competitorStatus==='queued'||p.geminiReview?.status==='queued')));
         if(collectingStories || checkingFeed || checkingMedia) refreshTimer=setTimeout(()=>load(true),45000);
         else if(data.stories?.configured || data.connection?.connected) refreshTimer=setTimeout(()=>load(true),120000);
     }
