@@ -70,7 +70,22 @@
     });
   }
 
+  let modalNameSequence=0;
+  function nameModal(modal) {
+    if(!modal||!modal.classList?.contains('modal'))return;
+    const labelled=modal.getAttribute('aria-labelledby');
+    if((labelled&&labelled.split(/\s+/).every(id=>document.getElementById(id)))||modal.getAttribute('aria-label'))return;
+    const title=modal.querySelector('.modal-title,.dealer-modal-header h1,.dealer-modal-header h2,.employee-profile-title,.modal-header h1,.modal-header h2,.modal-header h3,.modal-header h4,.modal-header h5');
+    if(title){
+      if(!title.id){let id;do{id='crm-modal-heading-'+(++modalNameSequence);}while(document.getElementById(id));title.id=id;}
+      modal.setAttribute('aria-labelledby',title.id);
+    }else if(modal.id==='imageModal'||modal.id==='fullscreen-modal'){
+      modal.removeAttribute('aria-labelledby');modal.setAttribute('aria-label','Просмотр изображения');
+    }
+  }
   function init() {
+    document.querySelectorAll('.modal').forEach(nameModal);
+    document.addEventListener('show.bs.modal',event=>nameModal(event.target));
     initProductFilters();
     addMissingTabIcons();
     document.addEventListener('shown.bs.tab', addMissingTabIcons);

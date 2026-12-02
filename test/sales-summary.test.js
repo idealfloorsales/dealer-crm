@@ -75,3 +75,12 @@ test('radar exposes all risk cards and growing dealers, explains sparse months a
  assert.match(ctx.salesIntelligenceKpis.innerHTML,/Рост от 15%<\/span><strong>1<\/strong>/);
  assert.match(html,/Отсутствие строки продаж трактуется как 0/);
 });
+
+test('calendar follows Kazakhstan even across the UTC month boundary; future periods have no invented forecast',()=>{
+ const ctx=vm.createContext({monthPicker:{value:'2026-12'},Date:class extends Date{constructor(...args){super(...(args.length?args:['2026-11-30T20:15:00Z']));}}});
+ vm.runInContext(sales.slice(sales.indexOf('    function fmt(num)'),sales.indexOf('    function captureState()')),ctx);
+ assert.equal(ctx.isCurrentSelectedMonth(),true);
+ ctx.monthPicker.value='2026-11';assert.equal(ctx.isCurrentSelectedMonth(),false);
+ assert.match(ctx.buildDeviationCell(100,80,30,30,true),/Итог месяца к плану/);
+ ctx.monthPicker.value='2027-01';assert.match(ctx.buildDeviationCell(100,0,31,0,true),/Месяц ещё не начался/);
+});

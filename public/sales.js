@@ -713,6 +713,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function captureState() {
         if (canEditFact) document.querySelectorAll('.sales-input.inp-fact').forEach(inp => {
+            if(inp.validity?.badInput||inp.validity?.rangeUnderflow||inp.validity?.rangeOverflow)return;
             const row = inp.closest('.sales-row');
             const dealerId = row.dataset.id === "null" ? null : row.dataset.id;
             const dealerName = row.dataset.name;
@@ -726,6 +727,7 @@ document.addEventListener('DOMContentLoaded', () => {
         });
         
         if (canEditPlan) document.querySelectorAll('.plan-input').forEach(inp => {
+            if(inp.validity?.badInput||inp.validity?.rangeUnderflow||inp.validity?.rangeOverflow)return;
             const planKey = inp.dataset.planKey;
             const val = parseFloat(inp.value.replace(',', '.')) || 0;
             let record = currentSales.find(s => s.dealerId === `PLAN_${planKey}`);
@@ -1634,6 +1636,7 @@ window.addEventListener('afterprint',()=>window.close());
 
     document.addEventListener('change', e => {
         if (!e.target.matches('.sales-input, .plan-input')) return;
+        if(e.target.validity.badInput||e.target.validity.rangeUnderflow||e.target.validity.rangeOverflow){e.target.reportValidity();return;}
 
         const isPlanInput = e.target.matches('.plan-input');
         const planKey = isPlanInput ? e.target.dataset.planKey : '';

@@ -90,7 +90,7 @@ function install({app,Sales,Dealer,Sector,hasPermission,getWorkingDealerFilter,l
         let data;
         try{data=parse(req.body,{canFact,canPlan});}catch(error){return res.status(error.status||400).json({error:error.message});}
         if(!data.changes.length)return res.json({status:'ok',changed:0});
-        if(saving.has(data.month))return res.status(409).json({error:'Месяц сейчас сохраняет другой сотрудник. Повторите сохранение вручную.'});
+        if(saving.has(data.month))return res.status(503).json({error:'Месяц сейчас сохраняет другой сотрудник. Повторите сохранение.'});
         saving.add(data.month);
         try{
             const [existing,dealers,sectors]=await Promise.all([

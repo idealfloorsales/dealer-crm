@@ -7,11 +7,12 @@ const root=path.resolve(__dirname,'../public');
 const pages=['index','dealer','sales','products','report','reclamations','workshop','pricing','competitors','instagram-report','knowledge','users','map','audit','login'];
 const mime={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.gif':'image/gif','.svg':'image/svg+xml','.woff2':'font/woff2'};
 const bootstrap=require.resolve('bootstrap/dist/css/bootstrap.min.css');
+const bootstrapJS=require.resolve('bootstrap/dist/js/bootstrap.bundle.min.js');
 const iconRoot=path.dirname(require.resolve('bootstrap-icons/font/bootstrap-icons.min.css'));
 const rgb=hex=>'rgb('+hex.match(/[a-f0-9]{2}/gi).map(x=>parseInt(x,16)).join(', ')+')';
 function luminance(value){const c=value.match(/[\d.]+/g).slice(0,3).map(x=>{const n=Number(x)/255;return n<=.04045?n/12.92:((n+.055)/1.055)**2.4;});return .2126*c[0]+.7152*c[1]+.0722*c[2];}
 function ratio(a,b){const x=luminance(a),y=luminance(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05);}
-test('all 15 CRM screens load in Chromium at desktop/mobile sizes and both themes; shared controls keep contrast and dimensions',{timeout:180000},async()=>{
+test('all 15 CRM screens load in Chromium at desktop/mobile sizes and both themes; shared controls keep contrast and dimensions',{timeout:300000},async()=>{
  const server=http.createServer(async(req,res)=>{
   try{
    const url=new URL(req.url,'http://127.0.0.1'),file=path.resolve(root,'.'+decodeURIComponent(url.pathname));
@@ -33,7 +34,7 @@ test('all 15 CRM screens load in Chromium at desktop/mobile sizes and both theme
  try{
   browser=await chromium.launch({executablePath:process.env.CRM_CHROME||'/usr/bin/google-chrome',headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
   for(const width of [1366,390])for(const theme of ['light','dark']){
-   const context=await browser.newContext({viewport:{width,height:width===390?844:900},colorScheme:theme,deviceScaleFactor:1});
+   const context=await browser.newContext({viewport:{width,height:width===390?844:900},colorScheme:theme,reducedMotion:'reduce',deviceScaleFactor:1});
    await context.route('**/*',async route=>{
     const u=new URL(route.request().url());
     if(u.origin===base)return route.continue();
@@ -70,6 +71,38 @@ test('all 15 CRM screens load in Chromium at desktop/mobile sizes and both theme
     assert.ok(ratio(result.employeeActive.color,result.employeeActive.bg)>=4.5,label+' employee tab contrast');
     assert.equal(result.hidden.display,'none',label);
     assert.ok(result.card.right<=width,label+' probe overflows viewport');
+    const modalIds=await page.locator('.modal[id]').evaluateAll(nodes=>nodes.map(n=>n.id));
+    if(modalIds.length){
+     await page.addScriptTag({path:bootstrapJS});
+     await page.addStyleTag({content:'.modal,.modal-dialog,.modal-backdrop{transition:none!important;animation:none!important}'});
+     for(const id of modalIds){
+      const report=await page.evaluate(async id=>{
+       const node=document.getElementById(id);
+       const ancestors=[];let parent=node.parentElement;
+       while(parent&&parent!==document.body){if(parent.hidden){ancestors.push(parent);parent.hidden=false;}parent=parent.parentElement;}
+       const wait=(event,action)=>new Promise((resolve,reject)=>{
+        const timer=setTimeout(()=>reject(Error('modal event timeout: '+id+' '+event)),2500);
+        node.addEventListener(event,()=>{clearTimeout(timer);resolve();},{once:true});action();
+       });
+       const modal=bootstrap.Modal.getOrCreateInstance(node);
+       await wait('shown.bs.modal',()=>modal.show());
+       const content=node.querySelector('.modal-content');
+       const bounds=content?.getBoundingClientRect(),field=node.querySelector('.modal-body input.form-control:not([type=hidden]):not([type=checkbox]):not([type=radio]),.modal-body textarea.form-control,.modal-body select.form-select');
+       const fieldSize=field?parseFloat(getComputedStyle(field).fontSize):null;
+       const visible=node.classList.contains('show')&&bounds&&bounds.width>0&&bounds.height>0;
+       await wait('hidden.bs.modal',()=>modal.hide());
+       modal.dispose();ancestors.forEach(p=>p.hidden=true);
+       return {visible,left:bounds?.left,right:bounds?.right,fieldSize,hidden:getComputedStyle(node).display==='none',backdrops:document.querySelectorAll('.modal-backdrop').length,locked:document.body.classList.contains('modal-open')};
+      },id);
+      const name=label+' / '+id;
+      assert.ok(report.visible,name+' not visible');
+      assert.ok(report.left>=-2&&report.right<=width+2,name+' dialog outside viewport: '+JSON.stringify(report));
+      assert.equal(report.hidden,true,name+' did not close');
+      assert.equal(report.backdrops,0,name+' stale backdrop');assert.equal(report.locked,false,name+' scroll locked');
+      if(report.fieldSize!==null&&!['imageModal','fullscreen-modal','ws-print-modal'].includes(id))assert.ok(report.fieldSize>=12,name+' tiny input: '+report.fieldSize);
+      console.log('CRM modal verified: '+name);
+     }
+    }
     console.log('CRM screen verified: '+label+'; original static page width='+result.existingWidth);
     if(process.env.CRM_UI_SCREENSHOTS&&((width===1366&&theme==='light')||(width===390&&theme==='dark'))){
       await fsp.mkdir(process.env.CRM_UI_SCREENSHOTS,{recursive:true});
