@@ -31,3 +31,9 @@ node scripts/restore-backup.js /path/to/archive.idealbak /path/to/IDEAL-CRM-reco
 The script authenticates and validates the full archive before connecting to the destination, refuses database names that do not start `ideal_crm_restore_`, and refuses nonempty destinations. It restores documents, indexes, collection options and views, then compares document counts. Failed restores may leave a partial test database: inspect it before retrying. This script never drops a database and does not change the production connection string.
 
 Locally verified: fake-database round trip with ObjectId, Date, Decimal128, Binary, Long >2^53, indexes, validators and views; wrong key/tampering/truncation rejected; production/nonempty restore destinations rejected; HTTP administrator gates and OAuth-state rejection tested. A real-data production backup, Google upload and isolated MongoDB restore must be confirmed after user OAuth consent. Unit tests alone are not a production recovery rehearsal.
+
+## Resource coordination and automated restore checks
+
+Within one running CRM process, a backup reservation prevents new local image/video recognition batches and waits up to 125 seconds for the active batch to finish. It does not cancel existing work or discard its checkpoint. Recognition resumes after the archive and backup lease are released. A timeout or failure releases the local reservation and is reported as an error. The existing MongoDB backup lease remains in effect; the new gate is process-local, not a cross-service distributed lock. A rolling deployment can still briefly overlap old and new processes.
+
+The backup/recovery workflow runs the existing integrity, authentication, simulated Drive and recovery tests, plus an actual isolated MongoDB round trip with generated fixture data. This is not verification of the production archive from Drive and does not use production credentials. The offline recovery rehearsal described above remains necessary.

@@ -9,6 +9,8 @@ on:
       - 'scripts/restore-backup.js'
       - 'test/backups.test.js'
       - 'test/heavy-work.test.js'
+      - 'test/backup-mongodb-rehearsal.test.js'
+      - 'public/backups-client.js'
       - '.github/workflows/backup-recovery-checks.yml'
 jobs:
   backup-checks:
@@ -25,3 +27,28 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/backup-test" --no-package-lock --no-audit --no-fund mongoose@8.5.1 express@4.19.2
           NODE_PATH="$RUNNER_TEMP/backup-test/node_modules" node --test test/backups.test.js
+
+  restore-mongodb:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      mongodb:
+        image: mongo:7.0
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand({ping:1}).ok'"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Restore generated data into a disposable MongoDB
+        env:
+          CRM_FIXTURE_MONGO_URI: mongodb://127.0.0.1:27017
+        run: |
+          npm install --prefix "$RUNNER_TEMP/backup-test" --no-package-lock --no-audit --no-fund --fetch-retries=2 --fetch-timeout=60000 mongoose@8.5.1
+          NODE_PATH="$RUNNER_TEMP/backup-test/node_modules" node --test test/backup-mongodb-rehearsal.test.js
