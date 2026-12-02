@@ -452,6 +452,7 @@ document.addEventListener('DOMContentLoaded', () => {
             <div class="competitor-card-footer">
                 <button type="button" class="comp-dealers-btn ${dealers?'is-active':''}" data-dealers-id="${esc(idOf(c))}"><i class="bi bi-shop"></i>Дилеры ${dealers?'<b>'+dealers+'</b>':''}</button>
                 ${socialLinks}
+                ${window.CRMAuth?.can('can_view_dealers')?`<a href="/instagram-report.html?competitor=${encodeURIComponent(c.name||'')}" target="_blank" rel="noopener noreferrer" title="Публикации дилеров с этим брендом"><i class="bi bi-radar"></i> Instagram</a>`:''}
                 <button type="button" data-expand-id="${esc(idOf(c))}" title="Развернуть"><i class="bi bi-arrows-angle-expand"></i></button>
             </div>
         </article>`;

@@ -79,7 +79,7 @@ function installCatalog(CompRef){
         if(!inFlight)inFlight=(async()=>{
             const rows=await CompRef.find({}).select('name logoUrl instagram').lean();
             cached=catalog(rows);until=Date.now()+300000;return cached;
-        })().finally(()=>{inFlight=null;});
+        })().catch(error=>{console.warn('Instagram competitor catalog unavailable',error.name);until=Date.now()+60000;return cached;}).finally(()=>{inFlight=null;});
         return inFlight;
     };
 }

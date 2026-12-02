@@ -30,7 +30,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const panel = document.getElementById('home-instagram');
     if (!panel) return;
     const el = key => document.getElementById('ig-' + key);
-    const requested = new URLSearchParams(location.search).get('dealer');
+    const params=new URLSearchParams(location.search);
+    const requested=params.get('dealer'),requestedCompetitor=params.get('competitor');
+    const brandKey=value=>String(value||'').normalize('NFKC').toLowerCase().replace(/ё/g,'е').replace(/\s+/g,' ').trim();
     const dealerFields = ['sector','city','manager'];
     const filters = [...dealerFields,'dealer','collection','decor','competitor'];
     const managerNames = new Map([['regional_astana','Астана'],['regional_regions','Регионы'],['office','Офис']]);
@@ -69,7 +71,7 @@ document.addEventListener('DOMContentLoaded', () => {
         panel.querySelector('.ig-filter-grid').append(label);
     }
     addFilter('decor','Декор IDEAL FLOOR');
-    addFilter('competitor','Упомянутый конкурент');
+    addFilter('competitor','Обнаруженный конкурент');
 
     function groupPosts(posts,getTags) {
         const groups = new Map();
@@ -90,13 +92,17 @@ document.addEventListener('DOMContentLoaded', () => {
         const silent = samples.filter(p=>!productPosts.has(p.sku)).sort((a,b)=>order.compare(a.sku,b.sku));
         const rivals = posts.filter(p=>p.brands.length);
         const oldRivals = earlier.filter(p=>p.brands.length);
+        const registered=new Set((row.recordedCompetitors||[]).map(brandKey));
+        const unlistedBrands=groupPosts(rivals,p=>p.brands.filter(b=>!registered.has(brandKey(b))));
+        const rivalPending=posts.filter(p=>!p.competitorStatus||['queued','not_checked'].includes(p.competitorStatus)).length;
+        const rivalPartial=posts.filter(p=>['partial','unavailable'].includes(p.competitorStatus)).length;
         const feedKnown = row.coverage ? row.coverage.total>0 && row.coverage.checked===row.coverage.total :
             posts.length>0 || (row.hasMonthCheck ?? (row.checked && monthFormat.format(new Date(row.checked))===data.month));
         const outstanding=posts.filter(p=>!p.ideal && p.visual?.status!=='no_match');
         const queued=outstanding.filter(p=>p.visual?.status==='queued').length;
         const known=feedKnown && !outstanding.length && !data.stories?.configured;
         return {posts,earlier,own,productPosts,bySku,samples,silent,rivals,oldRivals,known,feedKnown,outstanding,queued,
-            brands:groupPosts(rivals,p=>p.brands),previousBrands:groupPosts(oldRivals,p=>p.brands),
+            brands:groupPosts(rivals,p=>p.brands),unlistedBrands,rivalPending,rivalPartial,previousBrands:groupPosts(oldRivals,p=>p.brands),
             previousKnown:Boolean(row.previousCoverage?.total && row.previousCoverage.checked===row.previousCoverage.total),credits:InstagramAccounts.credits(posts),daily:row.daily.filter(p=>inScope(p.sku))};
     }
     function include(s,filtered) {
@@ -105,6 +111,7 @@ document.addEventListener('DOMContentLoaded', () => {
         switch (el('focus').value) {
             case 'silent': return s.known && s.silent.length>0;
             case 'near': return s.credits===7;
+            case 'unlisted':return data.canCompetitors&&s.unlistedBrands.size>0&&(!el('competitor').value||s.unlistedBrands.has(el('competitor').value));
             case 'rising': {
                 const current=s.posts.filter(p=>p.kind!=='story'),earlier=s.earlier.filter(p=>p.kind!=='story');
                 return s.feedKnown && s.previousKnown && earlier.length && current.length &&
@@ -145,7 +152,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (data.canCompetitors) {
             const known = (s.feedKnown || s.brands.size>0) && data.hasCompetitorBrands;
             metrics.append(metric('Конкуренты',known ? s.brands.size : null,words.brands[plurals.select(s.brands.size)],
-                known ? count(s.rivals.length,'posts') : '', 'ig-rivals'));
+                known ? count(s.rivals.length,'posts')+(s.unlistedBrands.size?' · '+s.unlistedBrands.size+' не внесено':'') : '', 'ig-rivals'));
         }
         const progress = elem('span',null,'ig-progress');
         const credit = elem('strong',s.known || s.credits ? s.credits : '—');
@@ -263,6 +270,10 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!s.samples.length && !s.own.length) block.append(elem('p','Образцы не отмечены. Упоминаний декоров за месяц пока нет.'));
         return block;
     }
+    function competitorProof(post,brand){
+        const evidence=(post.competitorEvidence||[]).filter(e=>e.brand===brand);
+        return [...new Set(evidence.map(e=>e.method==='caption'?'Описание / упоминание':(e.method==='logo'?'Логотип':'Надпись')+(e.source==='frame'?' · кадр '+Math.floor((e.seconds||0)/60)+':'+String(Math.floor((e.seconds||0)%60)).padStart(2,'0'):e.source==='cover'?' · обложка':' · фото')))].join(' · ');
+    }
     function rivalsPanel(s) {
         const block = panelFor('Бренды конкурентов','people');
         if (!data.hasCompetitorBrands) {
@@ -270,12 +281,18 @@ document.addEventListener('DOMContentLoaded', () => {
             return block;
         }
         if (s.rivals.length) {
-            const p=elem('p','Посты с упоминанием конкурентов · ');
+            const p=elem('p','Материалы с конкурентами · ');
             p.append(elem('strong',s.rivals.length+' из '+s.posts.length));
             block.append(p);
-        } else block.append(elem('p',s.feedKnown ? 'В собранных подписях за месяц упоминаний нет.' : 'За этот месяц пока нет данных.'));
+        } else block.append(elem('p',s.feedKnown ? 'В проверенных материалах пока нет совпадений.' : 'За этот месяц пока нет данных.'));
+        if(s.rivalPending||s.rivalPartial)block.append(elem('p','Визуальная проверка: ожидают '+s.rivalPending+' · частично / недоступно '+s.rivalPartial));
+        if(s.unlistedBrands.size){
+            const note=elem('div',null,'ig-rival-signal');
+            note.append(elem('strong','Не внесены в карточку дилера'),elem('small',[...s.unlistedBrands.keys()].join(', ')),elem('small','Сигнал для проверки наличия. Не является подтверждением выкладки.'));
+            block.append(note);
+        }
         ranking(block,s.brands,brand=>({name:brand,
-            meta:s.previousKnown && s.earlier.length ? 'В прошлом месяце · '+count(s.previousBrands.get(brand)?.length || 0,'posts') : ''}));
+            meta:[s.unlistedBrands.has(brand)?'Не указан у дилера':'',s.previousKnown && s.earlier.length ? 'В прошлом месяце · '+count(s.previousBrands.get(brand)?.length || 0,'posts') : ''].filter(Boolean).join(' · '),evidence:p=>competitorProof(p,brand)}));
         const previousOnly=new Map([...s.previousBrands].filter(([brand])=>!s.brands.has(brand)));
         if (previousOnly.size) {
             const items=document.createDocumentFragment();
@@ -557,8 +574,10 @@ document.addEventListener('DOMContentLoaded', () => {
         setOptions('dealer',geographicRows(false).map(r=>[r.id,r.name]),initial && requested ? requested : el('dealer').value);
         setOptions('collection',distinct(data.catalog.map(p=>p.collection)).map(v=>[v,v]));
         setDecors();
-        const brands=data.rows.flatMap(row=>row.posts.filter(p=>p.day.startsWith(data.month)).flatMap(p=>p.brands));
-        setOptions('competitor',distinct(brands).map(v=>[v,v]));
+        const brands=data.competitorNames||data.rows.flatMap(row=>row.posts.filter(p=>p.day.startsWith(data.month)).flatMap(p=>p.brands));
+        const selected=initial&&requestedCompetitor?brands.find(b=>brandKey(b)===brandKey(requestedCompetitor)):el('competitor').value;
+        setOptions('competitor',distinct(brands).map(v=>[v,v]),selected);
+        el('focus').querySelector('[value="unlisted"]').hidden=!data.canCompetitors;
         el('decor').parentElement.hidden=el('collection').parentElement.hidden=!data.canMatrix;
         el('competitor').parentElement.hidden=!data.canCompetitors;
         const silent=el('focus').querySelector('[value="silent"]');
@@ -579,7 +598,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if(!data || panel.hidden || document.hidden) return;
         const collectingStories=data.stories?.configured && ['waiting','starting','running'].includes(data.stories.state);
         const checkingFeed=data.connection?.connected!==false && (Boolean(data.connection?.pausedUntil) || data.rows.some(row=>row.coverage?.pending));
-        const checkingMedia=data.rows.some(row=>row.posts.some(p=>!p.ideal && p.day.startsWith(data.month) && p.visual?.status==='queued'));
+        const checkingMedia=data.rows.some(row=>row.posts.some(p=>p.day.startsWith(data.month)&&((!p.ideal&&p.visual?.status==='queued')||p.competitorStatus==='queued')));
         if(collectingStories || checkingFeed || checkingMedia) refreshTimer=setTimeout(()=>load(true),45000);
         else if(data.stories?.configured || data.connection?.connected) refreshTimer=setTimeout(()=>load(true),120000);
     }
