@@ -57,6 +57,22 @@ function displayGroups(dealers,checks,prices,now){
         group('prices','Актуальность цен на витринах','warning','Дилеры с отмеченными образцами; нет положительной цены или последняя запись старше 30 дней. Не сравнение с обязательной РРЦ.',noPrices)
     ];
 }
+function catalogGroup(dealers,products){
+    const byId=new Map(products.map(p=>[String(p._id),p])),issues=[];
+    for(const dealer of dealers){
+        const missing=[],archived=[];
+        for(const id of new Set((dealer.products||[]).map(String))){
+            const product=byId.get(id);
+            if(!product)missing.push(id);
+            else if(product.is_archived===true)archived.push(product.sku||'Без артикула');
+        }
+        if(missing.length||archived.length){
+            const details=[missing.length?'Недоступных ссылок: '+missing.length:'',archived.length?'Архивных позиций: '+archived.length+' ('+archived.join(', ')+')':''].filter(Boolean).join(' · ');
+            issues.push(item(label(dealer),details,link(dealer)));
+        }
+    }
+    return group('catalog-links','Связи выставленности с матрицей','warning','Архивные позиции могут быть реально выставлены и требуют сверки. Недоступные ссылки — на отсутствующие записи товаров. История автоматически не удаляется.',issues);
+}
 function backupGroup(state,now){
     const issues=[],url='/users.html?backup=1',days=age(state?.lastDriveAt,now);
     if(state?.automatic!==true)issues.push(item('Автоматическое копирование выключено','Проверьте настройки резервирования.',url));
@@ -113,6 +129,10 @@ function install({app,mongoose,Dealer,DealerDisplayPrice,DealerCollectionDisplay
             if(details[0].status==='fulfilled'){const [checks,p,c]=details[0].value;groups.push(...displayGroups(dealers,checks,[...p,...c],time));}
             else unknown.push('Выставленность и цены');
             if(details[1].status==='fulfilled')groups.push(instagramGroup(dealers,...details[1].value,time));else unknown.push('Instagram');
+            try{
+                const products=await bounded(mongoose.models.Product,{},'_id sku is_archived',10000);
+                groups.push(catalogGroup(dealers,products));
+            }catch(_){unknown.push('Связи выставленности с матрицей');}
         }else unknown.push('Карточки дилеров','Выставленность и цены','Instagram');
         const rank={critical:0,warning:1,notice:2};
         groups.sort((a,b)=>rank[a.level]-rank[b.level]||b.count-a.count);
@@ -132,4 +152,4 @@ function install({app,mongoose,Dealer,DealerDisplayPrice,DealerCollectionDisplay
         }catch(error){console.warn('Data quality unavailable',error.name);res.status(503).json({error:'Не удалось проверить качество данных. Повторите позже.'});}
     });
 }
-module.exports={install,dealerGroups,displayGroups,backupGroup,stockGroup,instagramGroup,lastVisit};
+module.exports={install,dealerGroups,displayGroups,backupGroup,stockGroup,instagramGroup,lastVisit,catalogGroup};

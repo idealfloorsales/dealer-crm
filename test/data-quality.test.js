@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
-const {dealerGroups,displayGroups,backupGroup,stockGroup,instagramGroup,install}=require('../server/data-quality');
+const {dealerGroups,displayGroups,backupGroup,stockGroup,instagramGroup,catalogGroup,install}=require('../server/data-quality');
 const now=new Date('2026-12-02T08:00:00Z'),a={_id:'a'.repeat(24),dealer_id:'IF123',name:'A',city:'Астана',address:'Улица',responsible:'manager',contacts:[{contactInfo:'SECRET CONTACT'}],products:['product'],latitude:51,longitude:71,instagram:'shop',visits:[{date:'2026-10-01',isCompleted:true},{date:'2026-12-04',isCompleted:true}]},b={_id:'b'.repeat(24),dealer_id:'if123',name:'B',products:['product']},c={_id:'c'.repeat(24),name:'C'};
 test('quality rules distinguish missing IDs, possible branch codes and completed visits without exposing contacts',()=>{
  const g=dealerGroups([a,b,c],now);
@@ -26,7 +26,7 @@ test('admin-only read endpoint returns summary without dealer rows, caches resul
  const find=rows=>({select(){return this;},limit(){return this;},maxTimeMS(){return this;},lean:async()=>rows});
  const agg=rows=>({option:async()=>rows});
  install({app:{get(path,g,handler){assert.equal(path,'/api/admin/data-quality');assert.equal(g,guard);route=handler;}},requireAdmin:guard,
- mongoose:{connection:{collection(){return {findOne:async()=>{throw Error('private error')}}}},models:{DealerExhibitionCheck:{aggregate:()=>agg([])},InstagramPeriodScan:{find:()=>find([])},InstagramPostHistory:{aggregate:()=>agg([])}}},
+ mongoose:{connection:{collection(){return {findOne:async()=>{throw Error('private error')}}}},models:{Product:{find:()=>find([{_id:'product',sku:'P',is_archived:false}])},DealerExhibitionCheck:{aggregate:()=>agg([])},InstagramPeriodScan:{find:()=>find([])},InstagramPostHistory:{aggregate:()=>agg([])}}},
  Dealer:{find(){reads++;return find([a,b]);}},DealerDisplayPrice:{aggregate:()=>agg([])},DealerCollectionDisplayPrice:{aggregate:()=>agg([])},StockImportMeta:{findOne:()=>find({importedAt:now})},gmailStockSync:{status:async()=>({configured:false})},getWorkingDealerFilter:q=>q,now:()=>now});
  const request=async query=>{const res={code:200,set(){return this;},status(code){this.code=code;return this;},json(body){this.body=body;return this;}};await route({query},res);return res;};
  const summary=await request({summary:'1'});assert.equal(summary.code,200);assert.deepEqual(summary.body.unknown,['Резервирование']);assert.equal(summary.body.groups[0].items,undefined);assert.ok(!JSON.stringify(summary.body).includes('SECRET'));
@@ -35,4 +35,12 @@ test('admin-only read endpoint returns summary without dealer rows, caches resul
 test('quality screen is admin-gated, lazy, and renders text safely',()=>{
  const js=fs.readFileSync('public/data-quality.js','utf8');new vm.Script(js);assert.match(js,/can\('can_manage_users'\)/);assert.match(js,/MutationObserver/);assert.doesNotMatch(js,/innerHTML\s*=/);
  assert.match(fs.readFileSync('public/users.html','utf8'),/id="crm-data-quality"/);assert.match(fs.readFileSync('public/index.html','utf8'),/id="quality-launch"/);
+});
+
+test('missing and archived display references are identified without altering history',()=>{
+ const dealer={...a,products:['missing','archived','archived','active']};
+ const before=JSON.stringify(dealer);
+ const g=catalogGroup([dealer],[{_id:'archived',sku:'OLD',is_archived:true},{_id:'active',sku:'ACTIVE'}]);
+ assert.equal(g.count,1);assert.match(g.items[0].detail,/Недоступных ссылок: 1/);assert.match(g.items[0].detail,/Архивных позиций: 1 \(OLD\)/);
+ assert.equal(JSON.stringify(dealer),before);
 });

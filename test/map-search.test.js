@@ -38,7 +38,8 @@ test('geocoder is explicit, country-scoped and caches repeated address requests'
  assert.deepEqual(first,second);
  assert.equal(new URL(lastUrl).searchParams.get('countrycodes'),'kz');
  assert.match(new URL(lastUrl).searchParams.get('q'),/Астана/);
- await assert.rejects(lookup('x'),/трёх символов/);
+ await assert.rejects(lookup('x'),error=>error.status===400&&/Укажите улицу и дом или название здания/.test(error.message));
+ assert.equal(calls,1);
 });
 
 test('geocoder removes floor, boutique and office while preserving house',()=>{
