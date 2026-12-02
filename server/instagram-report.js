@@ -1,6 +1,7 @@
 'use strict';
 const {handle, handles: dealerHandles, audit} = require('../public/instagram-accounts');
 const {brandInCaption, localMonth, monthStart, offsetMonth} = require('./instagram-feed');
+const {installReview}=require('./instagram-review');
 
 const localDate = new Intl.DateTimeFormat('sv-SE', {
     timeZone: 'Asia/Almaty', year: 'numeric', month: '2-digit', day: '2-digit'
@@ -106,7 +107,8 @@ function classify(posts, products, competitors, revealProducts=true) {
         const interactions = [post.likeCount, post.commentsCount].every(Number.isFinite)
             ? post.likeCount + post.commentsCount : null;
         return { id: post.id, username: post.username, day: dayOf(post.timestamp), skus:revealProducts ? skus : [], namedSkus:revealProducts ? namedSkus : [],
-            brands, ideal:Boolean(hasBrand || skus.length || post.visual?.status==='matched'),
+            brands, ideal:Boolean(hasBrand || skus.length || post.visual?.status==='matched' || post.manualReview?.confirmed===true),
+            manualConfirmed:post.manualReview?.confirmed===true,
             kind:post.kind || 'post',visual:publicVisual(post),
             visualSku:revealProducts && post.visual?.status==='matched' && post.visual.method==='sku' ? post.visual.sku : undefined,
             interactions, url: /^https:\/\/(?:www\.)?instagram\.com\//i.test(post.permalink) ? post.permalink : '' };
@@ -118,11 +120,14 @@ function install(options) {
     const schema = new mongoose.Schema({ username: String, id: String, timestamp: Date, caption: String,
         kind:String, permalink: String, textMatch: Boolean, likeCount: Number, commentsCount: Number,
         visual: {type:new mongoose.Schema({status:String,method:String,sku:String,source:String,slide:Number,seconds:Number,revision:Number,checkedThrough:Number,checkedAt:Date},{_id:false})},
-        visualInput:{type:mongoose.Schema.Types.Mixed,select:false},visualLease:{type:String,select:false},visualDue:{type:Date,select:false} });
+        manualReview:{type:new mongoose.Schema({confirmed:Boolean,reviewedAt:Date,reviewedBy:String,reason:String},{_id:false})},
+        manualReviewHistory:{type:[new mongoose.Schema({confirmed:Boolean,reviewedAt:Date,reviewedBy:String,reason:String},{_id:false})],select:false,default:undefined},
+        visualInput:{type:mongoose.Schema.Types.Mixed,select:false},visualLease:{type:String,select:false},visualDue:{type:Date,select:false},visualSourceAt:{type:Date,select:false} });
     schema.index({ username: 1, id: 1 }, { unique: true });
     schema.index({ username: 1, timestamp: 1 });
     schema.index({ visualDue:1, timestamp:-1 },{partialFilterExpression:{visualDue:{$type:'date'}}});
     const History = mongoose.model('InstagramPostHistory', schema);
+    installReview({...options,History});
     const visualQueue=require('./instagram-visual-queue').install({History,Product,mongoose});
     const dailySchema = new mongoose.Schema({ dealer: String, day: String, sku: String, sqm: Number });
     dailySchema.index({ dealer: 1, day: 1, sku: 1 }, { unique: true });
@@ -143,7 +148,7 @@ function install(options) {
 
     const stories=require('./instagram-stories').install({...options,archive,summarize:async usernames=>{
         const [records,catalog]=await Promise.all([
-            History.find({username:{$in:usernames},kind:'story'}).select('username id timestamp caption textMatch visual').lean(),
+            History.find({username:{$in:usernames},kind:'story'}).select('username id timestamp caption textMatch visual manualReview').lean(),
             Product.find({product_type:{$ne:'equipment'}}).select('sku name').lean()
         ]);
         const posts=classify(records,productDirectory(catalog),[],false);
@@ -162,7 +167,7 @@ function install(options) {
             const dealers=await Dealer.find(getWorkingDealerFilter({})).select('city instagram instagram_extra').lean();
             const usernames=[...new Set(dealers.flatMap(dealerHandles))];
             const [records,scans,catalog,connection,storyStatus]=await Promise.all([
-                History.find({username:{$in:usernames},timestamp:{$gte:monthStart(month),$lt:monthStart(offsetMonth(month,1))}}).select('username id kind timestamp caption textMatch visual permalink').lean(),
+                History.find({username:{$in:usernames},timestamp:{$gte:monthStart(month),$lt:monthStart(offsetMonth(month,1))}}).select('username id kind timestamp caption textMatch visual permalink manualReview').lean(),
                 Scan.find({username:{$in:usernames},month:{$in:[month,offsetMonth(month,1)]}}).select('username month checkedAt pending issue').lean(),
                 Product.find({product_type:{$ne:'equipment'}}).select('sku name').lean(),getConnection(),stories.status(usernames)
             ]);
@@ -300,7 +305,7 @@ function install(options) {
             const handles = [...new Set(dealers.flatMap(dealerHandles))];
             const ids = dealers.map(d => String(d._id));
             const [posts, snapshots, sales, daily, scans, connection] = await Promise.all([
-                History.find({ username: { $in: handles }, timestamp: { $gte: monthStart(before), $lt: monthStart(next) } }).select('username id timestamp caption textMatch visual kind permalink likeCount commentsCount').lean(),
+                History.find({ username: { $in: handles }, timestamp: { $gte: monthStart(before), $lt: monthStart(next) } }).select('username id timestamp caption textMatch visual kind permalink likeCount commentsCount manualReview').lean(),
                 Snapshot.find({username:{$in:handles}}).select('username fetchedAt').lean(),
                 canSales ? Sales.find({ dealerId:{$in:ids}, month, isCustom:{$ne:true} }).select('dealerId fact').lean() : [],
                 canSales ? Daily.find({ dealer:{$in:ids},day:{$gte:month+'-01',$lte:month+'-31'} }).lean() : [],
@@ -330,6 +335,7 @@ function install(options) {
                     sales:facts.length ? facts.reduce((a,s)=>a+s.fact,0) : null };
             });
             res.json({month, rows, stories:await stories.status(handles),connection:connectionStatus(connection),canManageConnection:req.user?.role==='admin' && req.user?.permissions?.is_admin===true,
+                canReview:req.user?.role==='admin' && req.user?.permissions?.is_admin===true,
                 canSales, canMatrix, canCompetitors, hasCompetitorBrands:brands.length > 0,
                 canImport:canSales && hasPermission(req,'can_edit_sales_fact'),
                 catalog:canMatrix ? catalog.map(p => ({id:String(p._id),sku:p.sku,name:p.name,collection:p.collection,archived:p.is_archived})) : []});
@@ -368,7 +374,7 @@ function install(options) {
     async function previewEvidence(username,ids) {
         if (!ids.length) return new Map();
         const [records,products]=await Promise.all([
-            History.find({username,id:{$in:ids}}).select('id timestamp caption textMatch visual').lean(),
+            History.find({username,id:{$in:ids}}).select('id timestamp caption textMatch visual manualReview').lean(),
             Product.find({product_type:{$ne:'equipment'}}).select('sku name').lean()
         ]);
         return new Map(classify(records,productDirectory(products),[],false).map(post=>[post.id,{ideal:post.ideal,visual:post.visual}]));

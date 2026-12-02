@@ -53,11 +53,50 @@ async function checkBatch(input,codes,recognize) {
     return {result:{status:!examined ? 'unavailable' : incomplete ? 'partial' : 'no_match'}};
 }
 
-function install({History,Product,mongoose,recognize=processMedia}) {
-    let busy=false, skuCache=[], cachedUntil=0;
+// Refresh signed media locators without losing the saved frame cursor or album progress.
+function refreshQueuedInput(current,fresh){
+    if(!current?.assets?.length||!fresh?.assets?.length)return null;
+    const latest=new Map(fresh.assets.map(a=>[a.slide+'/'+Boolean(a.video),a]));
+    let changed=false;
+    const assets=current.assets.map(a=>{
+        const next=latest.get(a.slide+'/'+Boolean(a.video));
+        if(!next)return a;
+        const url=next.url||a.url,thumbnail=next.thumbnail||a.thumbnail;
+        if(url===a.url&&thumbnail===a.thumbnail)return a;
+        changed=true;
+        return {...a,url,thumbnail};
+    });
+    return changed?{...current,assets}:null;
+}
+function claimPlan(now,turn){
+    const freshStory={kind:'story',timestamp:{$gte:new Date(+now-24*3600000)}};
+    const recent={timestamp:{$gte:new Date(+now-72*3600000)}};
+    const renewed={visualSourceAt:{$gte:new Date(+now-6*3600000)}};
+    // Every fourth pass gives the historical backlog a chance; do not let old
+    // expired stories crowd out recently collected, still available media.
+    return turn%4===0?[{},freshStory,recent,renewed]:[freshStory,recent,renewed,{}];
+}
+function pollDelay(worked,elapsed){
+    return worked?Math.max(10000,Math.ceil(elapsed*0.75)):30000;
+}
+function memoryAvailable(){
+    // One child only. Leave room for its native/WASM allocations and CRM API.
+    // cgroup v2 working set excludes reclaimable file cache.
+    try{
+        const fs=require('node:fs');
+        const limit=Number(fs.readFileSync('/sys/fs/cgroup/memory.max','utf8').trim());
+        const used=Number(fs.readFileSync('/sys/fs/cgroup/memory.current','utf8').trim());
+        const cache=Number(fs.readFileSync('/sys/fs/cgroup/memory.stat','utf8').match(/^inactive_file (\d+)$/m)?.[1]||0);
+        if(Number.isFinite(limit)&&limit>0&&Number.isFinite(used))return limit-Math.max(0,used-cache)>=180*1024*1024;
+    }catch(_){}
+    return process.memoryUsage().rss<332*1024*1024;
+}
+function install({History,Product,mongoose,recognize=processMedia,canRun=memoryAvailable}) {
+    let busy=false, skuCache=[], cachedUntil=0, turn=0;
     async function enqueue(username,posts) {
         const now=new Date(), retryBefore=new Date(+now-6*3600000);
         const writes=[];
+        const fresh=new Map(posts.filter(p=>!p.textMatch&&p.visualInput?.assets?.length).map(p=>[String(p.id),p.visualInput]));
         for (const post of posts) {
             if (!post.visualInput || post.textMatch) continue;
             const {assets,incomplete}=post.visualInput;
@@ -65,29 +104,53 @@ function install({History,Product,mongoose,recognize=processMedia}) {
             if (assets.length) eligible.push({'visual.status':'unavailable'},
                 {'visual.status':'partial','visual.checkedAt':{$lte:retryBefore}});
             if(assets.some(asset=>asset.video)) eligible.push({'visual.status':'no_match','visual.revision':{$ne:VISUAL_REVISION}});
-            const update=assets.length ? {$set:{visual:{status:'queued'},visualInput:{assets,incomplete},visualDue:now}} :
+            const update=assets.length ? {$set:{visual:{status:'queued'},visualInput:{assets,incomplete},visualDue:now,visualSourceAt:now}} :
                 {$set:{visual:{status:'unavailable',checkedAt:now}}};
             writes.push({updateOne:{filter:{username,id:post.id,$or:eligible},update}});
         }
         if (writes.length) await History.bulkWrite(writes,{ordered:false});
+        // Newly fetched locators can revive queued posts whose old signed URLs expired.
+        // Never replace input that is actively leased by another worker.
+        if(fresh.size){
+            const queued=await History.find({username,id:{$in:[...fresh.keys()]},'visual.status':'queued',visualLease:{$exists:false}})
+                .select('id +visualInput +visualDue').lean();
+            const renew=[];
+            for(const row of queued){
+                const input=refreshQueuedInput(row.visualInput,fresh.get(String(row.id)));
+                if(input)renew.push({updateOne:{filter:{_id:row._id,'visual.status':'queued',visualLease:{$exists:false},visualDue:row.visualDue??null},
+                    update:{$set:{visualInput:input,visualSourceAt:now}}}});
+            }
+            if(renew.length)await History.bulkWrite(renew,{ordered:false});
+        }
+        const confirmed=posts.filter(p=>p.textMatch).map(p=>String(p.id));
+        if(confirmed.length)await History.updateMany({username,id:{$in:confirmed},'visual.status':'queued',visualLease:{$exists:false}},
+            {$unset:{visual:1,visualInput:1,visualDue:1,visualSourceAt:1}});
     }
     async function tick() {
-        if (busy || mongoose.connection.readyState!==1) return false;
+        if (busy || mongoose.connection.readyState!==1 || !canRun()) return false;
         busy=true;
         try {
             const lease=randomUUID();
             const claim=filter=>History.findOneAndUpdate(filter,
                 {$set:{visualDue:new Date(Date.now()+150000),visualLease:lease}},
                 {sort:{visualDue:1,timestamp:-1},new:true}).select('+visualInput').lean();
-            // Story media expires quickly. Check it before the historical post backlog.
-            const due={visualDue:{$lte:new Date()}};
-            const job=await claim({...due,kind:'story'}) || await claim({...due,'visualInput.assets.0.progress.revision':VISUAL_REVISION}) || await claim(due);
-            if (!job) return;
+            const now=new Date();
+            const due={visualDue:{$lte:now},'visual.status':'queued'};
+            let job;
+            for(const priority of claimPlan(now,++turn)){
+                job=await claim({...due,...priority});
+                if(job)break;
+            }
+            if (!job) return false;
+            if(job.textMatch){
+                await History.updateOne({_id:job._id,visualLease:lease},{$unset:{visual:1,visualInput:1,visualDue:1,visualLease:1,visualSourceAt:1}});
+                return true;
+            }
             if (Date.now()>=cachedUntil) {
                 skuCache=await Product.distinct('sku',{product_type:{$ne:'equipment'}});
                 cachedUntil=Date.now()+3600000;
             }
-            const {remaining,result}=await checkBatch(job.visualInput,skuCache,recognize);
+            const {remaining,result}=job.visualInput?.assets?.length ? await checkBatch(job.visualInput,skuCache,recognize) : {result:{status:'unavailable'}};
             // Release processed URLs. Large albums resume at their next unseen slide.
             const progress=remaining?.assets[0]?.progress;
             const update=remaining ? {
@@ -96,7 +159,7 @@ function install({History,Product,mongoose,recognize=processMedia}) {
                 $unset:{visualLease:1}
             } : {
                 $set:{visual:{...result,revision:VISUAL_REVISION,checkedAt:new Date()}},
-                $unset:{visualInput:1,visualDue:1,visualLease:1}
+                $unset:{visualInput:1,visualDue:1,visualLease:1,visualSourceAt:1}
             };
             const saved=await History.updateOne({_id:job._id,visualLease:lease},update);
             if(result && saved.modifiedCount) console.info('Instagram visual completed '+JSON.stringify({kind:job.kind || 'post',status:result.status,method:result.method || '',revision:VISUAL_REVISION}));
@@ -106,13 +169,12 @@ function install({History,Product,mongoose,recognize=processMedia}) {
     }
     async function poll() {
         const started=Date.now();
-        await tick();
-        // OCR shares a small CPU allocation with the web server. Rest for at
-        // least as long as the preceding batch, leaving capacity for CRM work.
-        // The saved frame cursor lets the next batch resume without skipping.
-        setTimeout(poll,Math.max(30000,Date.now()-started)).unref();
+        const worked=await tick();
+        // Keep a single worker, with a shorter cooldown for quick checks.
+        // The frame cursor and 0.5s sampling density remain unchanged.
+        setTimeout(poll,pollDelay(worked,Date.now()-started)).unref();
     }
     setTimeout(poll,10000).unref();
     return {enqueue,tick};
 }
-module.exports={install,processMedia,checkBatch};
+module.exports={install,processMedia,checkBatch,refreshQueuedInput,claimPlan,pollDelay};
