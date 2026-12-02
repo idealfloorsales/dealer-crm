@@ -49,7 +49,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const monthFormat = new Intl.DateTimeFormat('sv-SE',{year:'numeric',month:'2-digit',timeZone:'Asia/Almaty'});
     const date = iso => shortDate.format(new Date(iso+'T12:00:00Z'));
     const newest = (a,b) => b.day.localeCompare(a.day);
-    el('month').value = monthFormat.format(new Date());
+    const requestedMonth=params.get('month');
+    el('month').value = /^20\d{2}-(0[1-9]|1[0-2])$/.test(requestedMonth||'')&&requestedMonth<=monthFormat.format(new Date())?requestedMonth:monthFormat.format(new Date());
     let data, version = 0, refreshTimer, refreshedAt = 0;
 
     function elem(tag,text,cls) {

@@ -155,6 +155,7 @@ function install(options) {
     schema.index({ visualDue:1, timestamp:-1 },{partialFilterExpression:{visualDue:{$type:'date'}}});
     const History = mongoose.model('InstagramPostHistory', schema);
     installReview({...options,History});
+    require('./competitor-analytics').install({...options,History,classify,competitorDirectory,periodCoverage});
     const reviewer=require('./instagram-gemini').install({History,CompRef,mongoose});
     const visualQueue=require('./instagram-visual-queue').install({History,Product,CompRef,mongoose,reviewer});
     app.put('/api/instagram/report/gemini-settings',options.requireAdmin,async(req,res)=>{

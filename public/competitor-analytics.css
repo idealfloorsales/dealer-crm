@@ -1,0 +1,46 @@
+
+.competitors-page .market-tabs[hidden],.competitors-page #market-directory[hidden],.competitors-page #market-insights[hidden]{display:none!important}
+.market-tabs{display:flex;gap:6px;margin:14px 0;padding:5px;border:1px solid var(--comp-line);border-radius:14px;background:var(--bs-body-bg,#fff);overflow-x:auto}
+.market-tabs button{flex:1;min-width:max-content;display:flex;align-items:center;justify-content:center;gap:7px;padding:10px 13px;border:0;border-radius:10px;background:transparent;color:var(--bs-body-color,#36373b);font-size:.78rem;font-weight:700}
+.market-tabs button[aria-selected=true]{background:#292a2e;color:#fff}
+.market-insights{display:grid;gap:12px;color:var(--bs-body-color,#303136)}
+.market-controls,.market-card,.market-kpi,.market-status,.market-filterbar{border:1px solid var(--bs-border-color,#e8e3df);border-radius:15px;padding:14px;background:var(--bs-body-bg,#fff)}
+.market-controls{display:flex;align-items:end;gap:10px;flex-wrap:wrap}
+.market-controls>div{flex:1 1 250px}
+.market-controls h2{font-size:1.06rem;margin:0 0 4px;font-weight:800}
+.market-controls p,.market-card p{margin:0;color:var(--bs-secondary-color,#777);font-size:.73rem;line-height:1.55}
+.market-controls label,.market-filterbar label{display:grid;gap:4px;font-size:.68rem;font-weight:700;min-width:130px}
+.market-controls input,.market-controls select,.market-filterbar input,.market-filterbar select{font-size:.75rem;min-height:36px}
+.market-status{font-size:.73rem;color:var(--bs-secondary-color,#777);margin:0;line-height:1.6;overflow-wrap:anywhere}
+.market-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:8px}
+.market-kpi{min-width:0;display:grid;gap:4px}
+.market-kpi small{font-size:.69rem;color:var(--bs-secondary-color,#777)}
+.market-kpi strong{font-size:1.35rem;font-weight:800;font-variant-numeric:tabular-nums}
+.market-kpi span{font-size:.65rem;color:var(--bs-secondary-color,#777)}
+#market-body{display:grid;gap:10px;min-width:0}
+.market-filterbar{display:flex;gap:10px;flex-wrap:wrap;align-items:end}
+.market-filterbar label:first-child{flex:1 1 180px}
+.market-card h3{font-size:.85rem;font-weight:800;margin:0 0 8px}
+.market-table-wrap{overflow-x:auto}
+.market-table{border-collapse:collapse;width:100%;font-size:.73rem;font-variant-numeric:tabular-nums}
+.market-table th{color:var(--bs-secondary-color,#777);font-weight:600;text-align:left;font-size:.65rem;white-space:nowrap}
+.market-table th,.market-table td{padding:9px 8px;border-bottom:1px solid var(--bs-border-color,#e8e3df);vertical-align:top}
+.market-table tr:last-child td{border-bottom:0}
+.market-table td:first-child{min-width:130px;font-weight:700}
+.market-brand-detail{margin-top:6px}
+.market-brand-detail summary,.market-details summary{cursor:pointer;font-size:.7rem;color:var(--bs-secondary-color,#777);font-weight:600}
+.market-brand-detail>div,.market-details>div{margin-top:8px;font-size:.73rem;display:grid;gap:6px}
+.market-city-list{display:flex;gap:6px;flex-wrap:wrap}
+.market-city-list span{padding:4px 8px;border:1px solid var(--bs-border-color,#e8e3df);border-radius:8px;font-size:.69rem}
+.market-signal{display:grid;gap:4px;padding:10px 0;border-bottom:1px solid var(--bs-border-color,#e8e3df);font-size:.74rem}
+.market-signal:last-child{border-bottom:0}
+.market-signal-head{display:flex;justify-content:space-between;gap:8px;align-items:baseline;flex-wrap:wrap}
+.market-signal small{color:var(--bs-secondary-color,#777)}
+.market-signal a,.market-table a{color:inherit;text-decoration:underline;text-underline-offset:2px}
+.market-signal.is-review strong,.market-warning{color:#aa722d}
+.market-empty{padding:18px;text-align:center;color:var(--bs-secondary-color,#777);font-size:.76rem}
+[data-crm-theme=dark] .market-tabs button[aria-selected=true]{background:#ddd9d4;color:#212225}
+[data-crm-theme=dark] .market-warning,[data-crm-theme=dark] .market-signal.is-review strong{color:#e4ae69}
+@media(max-width:680px){.market-tabs button{font-size:.68rem;padding:10px 8px}.market-controls>div{flex-basis:100%}.market-controls label{flex:1;min-width:110px}.market-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.market-controls,.market-card,.market-filterbar{padding:12px}.market-table th,.market-table td{padding:8px 6px}}
+
+.competitors-page .competitors-hero .app-page-actions[hidden]{display:none!important}

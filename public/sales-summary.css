@@ -48,3 +48,8 @@
 @media (max-width: 1199px) {
     .sales-page #summary-list .summary-deviation-lines { grid-template-columns: minmax(0,1fr); gap: 5px; }
 }
+
+.sales-page .sales-intelligence-task-actions{display:flex;flex-direction:column;align-items:stretch;justify-content:center;gap:7px}
+.sales-page button[data-radar-task]{appearance:none;border:1px solid var(--if-line);border-radius:9px;background:transparent;padding:7px 10px;white-space:normal;text-align:center;min-height:33px;cursor:pointer}
+.sales-page button[data-radar-task]:hover{border-color:var(--if-red)}
+@media(max-width:650px){.sales-page .sales-intelligence-task-actions{flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:flex-start}.sales-page button[data-radar-task]{flex:1 1 145px}}
