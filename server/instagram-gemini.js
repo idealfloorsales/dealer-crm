@@ -115,9 +115,7 @@ function install({mongoose,History,CompRef,env=process.env,fetcher=fetch,now=()=
     }
     async function canSample(post){
         if(!configured()||!eligible(post,now()))return false;
-        const config=await state();if(config.enabled!==true||+new Date(config.pausedUntil||0)>+now())return false;
-        // Do not resize/store fresh frames when today's quota is exhausted.
-        const today=await usage.findOne({_id:dayOf(now())});if((today?.requests||0)>=DAILY_LIMIT)return false;
+        const config=await state();if(config.enabled!==true)return false;
         await ensureIndexes();
         return await jobs.countDocuments({expiresAt:{$gt:now()}})<MAX_QUEUE;
     }

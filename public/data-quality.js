@@ -64,8 +64,11 @@
  if(panel)new MutationObserver(openWhenVisible).observe(panel,{attributes:true,attributeFilter:['hidden']});
  const params=new URLSearchParams(location.search);
  if(params.has('quality')){
-  const activate=()=>{const tab=document.querySelector('[data-section="management"]');if(tab){tab.click();shell.scrollIntoView({block:'start'});openWhenVisible();}else setTimeout(()=>{document.querySelector('[data-section="management"]')?.click();openWhenVisible();},300);};
-  activate();
+  let scrolled=false;
+  const reveal=()=>{if(panel&&!panel.hidden&&!scrolled){scrolled=true;shell.scrollIntoView({block:'start'});}};
+  window.addEventListener('crm:employee-section-change',()=>{openWhenVisible();reveal();});
+  const tab=document.querySelector('[data-section="management"]');if(tab&&panel?.hidden)tab.click();
+  reveal();
  }
  openWhenVisible();
 })();
