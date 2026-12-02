@@ -875,3 +875,55 @@ body:has(.modal.show,.offcanvas.show,.crm-mobile-sheet-backdrop.open) #crm-scrol
     body .quality-item {align-items:flex-start}
   }
 }
+
+
+/* Screen readability pass. Keep dense numeric editors and actual print previews
+   independent; use consistent typography for dialog forms and shared controls. */
+@media screen {
+ :root{--crm-ui-label-size:.8125rem;--crm-ui-field-size:.875rem;--crm-ui-help-size:.75rem;--crm-ui-dialog-title:1.125rem}
+ body :is(.app-workspace-page,.audit-page) .modal-content,
+ body.app-workspace-page .modal-content,body.bg-light .modal-content,body.audit-page .modal-content {
+   font-family:Onest,Inter,system-ui,sans-serif;
+ }
+ body .modal:not(#imageModal):not(#fullscreen-modal):not(#ws-print-modal) :is(.modal-title,.dealer-modal-header h2,.employee-profile-title){
+   font-size:var(--crm-ui-dialog-title)!important;line-height:1.32;font-weight:750;overflow-wrap:anywhere;
+ }
+ body .modal:not(#imageModal):not(#fullscreen-modal):not(#ws-print-modal) :is(.modal-body,.dealer-form-content,.employee-profile-body)
+ :is(.form-label,label:not(.form-check-label):not(.btn)):not(.print-preview *) {
+   font-size:var(--crm-ui-label-size)!important;line-height:1.42;
+ }
+ body .modal:not(#imageModal):not(#fullscreen-modal):not(#ws-print-modal)
+ :is(.form-control,.form-select):not([type="checkbox"]):not([type="radio"]):not(.input-group-sm *):not(.print-preview *){
+   font-family:Onest,Inter,system-ui,sans-serif!important;
+   font-size:var(--crm-ui-field-size)!important;line-height:1.4;
+ }
+ body .modal:not(#imageModal):not(#fullscreen-modal):not(#ws-print-modal)
+ :is(.form-text,.form-check-label,.invalid-feedback,.valid-feedback){
+   font-size:var(--crm-ui-help-size)!important;line-height:1.5;overflow-wrap:anywhere;
+ }
+ body .modal:not(#imageModal):not(#fullscreen-modal):not(#ws-print-modal) .modal-footer{
+   gap:8px;flex-wrap:wrap;
+ }
+ body .modal:not(#imageModal):not(#fullscreen-modal):not(#ws-print-modal) .modal-footer :is(button,a.btn){
+   font-family:Onest,Inter,system-ui,sans-serif;font-size:var(--crm-ui-label-size);
+   min-height:38px;border-radius:var(--crm-ui-radius);
+ }
+ body :is(.market-controls,.quality-shell,.crm-section-heading,.crm-team-person,.crm-team-summary,.backup-card,.sales-intelligence-head,.ig-toolbar)
+ :is(label,.form-label){font-size:var(--crm-ui-label-size);line-height:1.4}
+ body :is(.market-card,.quality-group,.quality-item,.crm-team-person,.backup-card,.sales-intelligence-note,.ig-stories-status)
+ :is(p,small,.form-text){font-size:var(--crm-ui-help-size);line-height:1.52}
+ body .workbench-dialog{font-family:Onest,Inter,system-ui,sans-serif!important}
+ body .workbench-dialog :is(.workbench-card p,.workbench-card input,.workbench-card textarea,.workbench-card select){font-size:var(--crm-ui-field-size)}
+ body .workbench-dialog :is(label,button,a){font-size:var(--crm-ui-label-size)}
+ body .workbench-dialog :is(footer,.workbench-card small,.workbench-dialog nav span){font-size:var(--crm-ui-help-size)}
+ body .quality-item .quality-link{flex:0 0 auto}
+ @media(max-width:767.98px){
+  body .modal:not(#imageModal):not(#fullscreen-modal):not(#ws-print-modal)
+    :is(input.form-control,textarea.form-control,select.form-select):not([type="checkbox"]):not([type="radio"]):not(.input-group-sm *):not(.print-preview *){
+      font-size:16px!important;
+  }
+  body .workbench-dialog :is(input,textarea,select){font-size:16px}
+  body .modal:not(#imageModal):not(#fullscreen-modal):not(#ws-print-modal) .modal-footer :is(button,a.btn){max-width:100%;white-space:normal}
+  body .modal:not(#imageModal):not(#fullscreen-modal):not(#ws-print-modal) .modal-dialog{max-width:calc(100% - 16px)}
+ }
+}

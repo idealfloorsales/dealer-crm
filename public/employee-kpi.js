@@ -60,7 +60,8 @@ function mount(root,{employeeId='',embedded=false}={}){
  const management=main.querySelector('#employee-management-section');
  if(admin&&templateSection&&management){delete templateSection.dataset.employeePage;templateSection.hidden=false;management.querySelector('#team-document-slot').append(templateSection);}
  const section=document.createElement('section');section.className='employee-kpi-page';section.dataset.employeePage='kpi';section.hidden=true;const root=document.createElement('div');section.append(root);main.append(section);
- const sections=admin?[['staff','people','Команда'],['kpi','bullseye','KPI'],['activity','activity','Активность'],['journal','clock-history','Журнал'],['management','shield-lock','Управление']]:[['kpi','bullseye','Мой KPI']];
+ if(admin){const backup=document.createElement('section');backup.dataset.employeePage='backups';backup.hidden=true;backup.className='backup-panel';main.appendChild(backup);}
+ const sections=admin?[['staff','people','Команда'],['kpi','bullseye','KPI'],['activity','activity','Активность'],['journal','clock-history','Журнал'],['management','shield-lock','Управление'],['backups','shield-check','Резервные копии']]:[['kpi','bullseye','Мой KPI']];
  for(const [id,icon,label] of sections){const b=document.createElement('button');b.type='button';b.dataset.section=id;b.innerHTML='<i class="bi bi-'+icon+'" aria-hidden="true"></i><span>'+label+'</span>';topTabs.append(b);}
  hero.after(topTabs);
  if(!admin){for(const p of main.querySelectorAll('[data-employee-page]'))if(p!==section)p.remove();hero.querySelector('h1').textContent='Мой KPI';hero.querySelector('.app-page-hero-copy p').textContent='Назначенные цели на месяц, выполнение плана и ваши результаты.';}
@@ -68,7 +69,7 @@ function mount(root,{employeeId='',embedded=false}={}){
  function activate(id){if(!sections.some(s=>s[0]===id))id=sections[0][0];main.querySelectorAll('[data-employee-page]').forEach(p=>p.hidden=p.dataset.employeePage!==id);topTabs.querySelectorAll('button').forEach(b=>{b.classList.toggle('active',b.dataset.section===id);b.setAttribute('aria-pressed',String(b.dataset.section===id));});hero.querySelector('.app-page-actions').hidden=!admin||id!=='staff';if(id==='kpi'&&!mounted){mounted=true;mount(root,{employeeId:admin?'':String(CRMAuth.user.id||CRMAuth.user._id)});}if(location.hash!=='#'+id)history.replaceState(null,'','#'+id);window.dispatchEvent(new CustomEvent('crm:employee-section-change',{detail:{section:id}}));}
  topTabs.addEventListener('click',e=>{const b=e.target.closest('[data-section]');if(b)activate(b.dataset.section);});
  window.addEventListener('hashchange',()=>activate(location.hash.slice(1)));
- activate(location.hash.slice(1)==='templates'?'management':location.hash.slice(1));
+ activate(admin&&new URLSearchParams(location.search).has('backup')?'backups':location.hash.slice(1)==='templates'?'management':location.hash.slice(1));
  const profileButton=document.querySelector('[data-bs-target="#employee-kpi"]');let profile=null;profileButton?.addEventListener('shown.bs.tab',()=>{const id=document.getElementById('u_id').value,root=document.getElementById('employee-kpi-content');if(!id){if(profile)profile.setEmployee('');else root.textContent='Сначала сохраните сотрудника.';return;}if(!profile)profile=mount(root,{employeeId:id,embedded:true});else profile.setEmployee(id);});
 })();
 })();

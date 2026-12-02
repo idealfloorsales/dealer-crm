@@ -5560,11 +5560,12 @@ app.get('/api/matrix', requireAnyPermission('can_view_products', 'can_view_repor
 app.get('/api/sales', requirePermission('can_view_sales'), async (req, res) => {
     try {
         const { month, months, dealerId } = req.query;
+        const {validMonth}=require('./server/sales-changes');
+        if(month!==undefined&&!validMonth(month)||months!==undefined&&(typeof months!=='string'||!/^\d{1,2}$/.test(months))||dealerId!==undefined&&(typeof dealerId!=='string'||!dealerId.trim()||dealerId.length>100))return res.status(400).json({error:'Некорректный период или дилер'});
         let filter = month ? { month } : {};
         if (!month && months) {
             const count = Math.max(1, Math.min(24, Number(months) || 6));
-            const now = new Date();
-            now.setUTCDate(1);
+            const now = new Date(almatyMonthKey()+'-01T00:00:00Z');
             now.setUTCMonth(now.getUTCMonth() - (count - 1));
             const minMonth = now.toISOString().slice(0, 7);
             filter = { month: { $gte: minMonth } };
@@ -5665,131 +5666,8 @@ app.get('/api/sales', requirePermission('can_view_sales'), async (req, res) => {
     }
 });
 
-// ===== ИСПРАВЛЕННЫЙ БЛОК: СОХРАНЕНИЕ, АГРЕГАЦИЯ И УДАЛЕНИЕ =====
-app.post('/api/sales', async (req, res) => {
-    const canFact = hasPermission(req, 'can_edit_sales_fact');
-    const canPlan = hasPermission(req, 'can_edit_sales_plan');
-    if (!canFact && !canPlan) {
-        return res.status(403).json({ error: 'Недостаточно прав для изменения продаж' });
-    }
-
-    const now = new Date();
-    const scope = req.user ? req.user.scope : 'none';
-    const companySalesView = req.query.context === 'sales' && hasPermission(req, 'can_view_sales');
-    const managerRestricted = Boolean(req.user && req.user.role === 'manager' && !isGlobalViewer(req) && !companySalesView);
-    let managerDealerIds = null;
-    if (managerRestricted) {
-        const dealers = await Dealer.find(getWorkingDealerFilter(getDealerFilter(req))).select('_id').lean();
-        managerDealerIds = new Set(dealers.map(d => String(d._id)));
-    }
-
-    // 1. Агрегируем дубликаты из присланных данных (если ввели несколько с одинаковым именем)
-    const aggregatedData = {};
-    (Array.isArray(req.body.data) ? req.body.data : []).forEach(i => {
-        const row = { ...i };
-
-        if (managerRestricted) {
-            const dealerId = String(row.dealerId || '');
-            if (row.isCustom) {
-                row.ownerUserId = String(req.user.id);
-            } else if (dealerId.startsWith('PLAN_manager_')) {
-                return;
-            } else if (dealerId.startsWith('PLAN_vip_')) {
-                const ownedDealerId = dealerId.replace('PLAN_vip_', '');
-                if (!managerDealerIds.has(ownedDealerId)) return;
-            } else if (dealerId.startsWith('PLAN_')) {
-                return;
-            } else if (!managerDealerIds.has(dealerId)) {
-                return;
-            }
-        }
-        if (String(row.dealerId || '').startsWith('PLAN_manager_')) return;
-        if (!canFact) delete row.fact;
-        if (!canPlan) delete row.plan;
-
-        const key = row.isCustom ? `custom_${row.group}_${row.dealerName}` : `dealer_${row.dealerId}`;
-        if (!aggregatedData[key]) {
-            aggregatedData[key] = row;
-        } else {
-            if (canFact) aggregatedData[key].fact = (Number(aggregatedData[key].fact) || 0) + (Number(row.fact) || 0);
-            if (canPlan) aggregatedData[key].plan = (Number(aggregatedData[key].plan) || 0) + (Number(row.plan) || 0);
-        }
-    });
-
-    // 2. Обновляем/Добавляем записи
-    const ops = Object.values(aggregatedData).map(i => {
-        const filter = { month: req.body.month };
-        if (i.isCustom) {
-            filter.isCustom = true;
-            filter.dealerName = i.dealerName;
-            if (i.group) filter.group = i.group; 
-        } else {
-            filter.dealerId = i.dealerId;
-        }
-
-        return {
-            updateOne: { 
-                filter: filter, 
-                update: { $set: { ...i, updatedAt: now } }, 
-                upsert: true 
-            } 
-        };
-    }); 
-    
-    if (ops.length > 0) {
-        await Sales.bulkWrite(ops); 
-    }
-
-    // Старые планы менеджеров больше не используются: план задаётся по зоне/сектору/дилеру.
-    await Sales.deleteMany({
-        month: req.body.month,
-        dealerId: { $regex: '^PLAN_manager_' }
-    });
-
-    // 3. Умное удаление (Очистка разовых продаж)
-    // Определяем, к каким группам имеет доступ текущий пользователь
-    let groupFilter = {};
-    if (managerRestricted) {
-        groupFilter = { ownerUserId: String(req.user.id) };
-    } else if (!companySalesView && scope === 'astana') {
-        const sectors = await Sector.find({ type: 'astana' });
-        groupFilter = { group: { $in: sectors.map(s => s.name) } };
-    } else if (!companySalesView && scope === 'regions') {
-        const sectors = await Sector.find({ type: 'region' });
-        groupFilter = { group: { $in: sectors.map(s => s.name) } };
-    }
-    // Если admin или all, groupFilter остается пустым (имеет доступ ко всем)
-
-    // Ищем все разовые продажи за этот месяц в базе (в рамках доступа пользователя)
-    const dbCustomSales = await Sales.find({ 
-        month: req.body.month, 
-        isCustom: true, 
-        ...groupFilter 
-    });
-
-    const idsToDelete = [];
-    const incomingArray = Object.values(aggregatedData);
-
-    if (canFact) dbCustomSales.forEach(dbSale => {
-        // Проверяем, осталась ли эта продажа в присланных данных
-        const existsInIncoming = incomingArray.some(
-            i => i.isCustom && i.group === dbSale.group && i.dealerName === dbSale.dealerName
-        );
-        
-        // Если в присланных данных её больше нет — помечаем на удаление
-        if (!existsInIncoming) {
-            idsToDelete.push(dbSale._id);
-        }
-    });
-
-    // Удаляем всё лишнее
-    if (canFact && idsToDelete.length > 0) {
-        await Sales.deleteMany({ _id: { $in: idsToDelete } });
-    }
-
-    res.json({status:'ok'}); 
-});
-// ===================================================================
+// Save only explicit row changes. Never infer deletion from a missing row.
+require('./server/sales-changes').install({app,Sales,Dealer,Sector,hasPermission,getWorkingDealerFilter});
 
 app.get('/api/competitors-ref', requirePermission('can_view_competitors'), async (req, res) => {
     try {
