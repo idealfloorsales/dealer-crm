@@ -97,6 +97,7 @@ async function inspector(codes,competitors=[],logoCacheFile) {
                 rivals=logoMatcher.match(data,info.width,info.height,new Set(foundIds),Boolean(own)||!ownNeeded);
             }
             if(!text)return multi?{own,rivals}:own;
+            try{
             if (!ocr) {
                 ocr=await createWorker('eng',1,{langPath:path.join(path.dirname(require.resolve('@tesseract.js-data/eng')),'4.0.0_best_int'),
                     cacheMethod:'none',errorHandler:()=>{}});
@@ -107,6 +108,7 @@ async function inspector(codes,competitors=[],logoCacheFile) {
             if(ownNeeded&&!own)own=readPrint(output.blocks,skus);
             if(multi)return {own,rivals:mergeEvidence(rivals,readCompetitorPrint(output.blocks,competitors))};
             return own;
+            }catch(error){if(multi)return {own,rivals,incomplete:true};throw error;}
         },
         async close() { if (ocr) await ocr.terminate(); }
     };
@@ -184,16 +186,17 @@ async function analyze(input, inspect, directory, get=download, sample=frames, c
 
 // Continue after an own-brand match; preserve all evidence in checkpoints.
 async function analyzeMulti(input,inspect,directory,get=download,sample=frames,checkpoint=()=>{}){
-    let ownEvidence=input.ownEvidence||null,matches=input.competitorMatches||[];
+    let ownEvidence=input.ownEvidence||null,matches=input.competitorMatches||[],scanIncomplete=Boolean(input.incomplete);
     const evidence=()=>({ownEvidence,competitorMatches:matches});
     const outcome=await analyze(input,async(buffer,options={})=>{
         const {source,slide,seconds}=options;
         const found=await inspect(buffer,{...options,multi:true,ownNeeded:!input.skipOwn&&!ownEvidence,foundIds:matches.map(m=>m.brandId)});
+        if(found?.incomplete)scanIncomplete=true;
         if(found?.own&&!ownEvidence)ownEvidence={status:'matched',...found.own,source,slide,seconds};
         matches=mergeEvidence(matches,(found?.rivals||[]).map(r=>({...r,source,slide,seconds})));
         return null;
-    },directory,get,sample,next=>checkpoint({...next,...evidence(),multiRevision:input.multiRevision,skipOwn:input.skipOwn}));
-    return {...outcome,...evidence(),...(outcome.remaining?{remaining:{...outcome.remaining,...evidence(),multiRevision:input.multiRevision,skipOwn:input.skipOwn}}:{})};
+    },directory,get,sample,next=>checkpoint({...next,incomplete:Boolean(next.incomplete||scanIncomplete),...evidence(),multiRevision:input.multiRevision,skipOwn:input.skipOwn}));
+    return {...outcome,status:scanIncomplete&&outcome.status==='no_match'?'partial':outcome.status,...evidence(),...(outcome.remaining?{remaining:{...outcome.remaining,incomplete:Boolean(outcome.remaining.incomplete||scanIncomplete),...evidence(),multiRevision:input.multiRevision,skipOwn:input.skipOwn}}:{})};
 }
 if (require.main===module) process.once('message',async ({input,codes,directory,competitors=[],logoCacheFile})=>{
     let recognizer;

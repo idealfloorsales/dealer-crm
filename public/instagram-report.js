@@ -150,9 +150,11 @@ document.addEventListener('DOMContentLoaded', () => {
             s.known ? (s.own.length ? 'Последний · '+date(s.own[0].day) : '') : pending,'ig-own'));
         if (data.canMatrix) metrics.append(metric('Наши декоры',s.known || s.productPosts.size ? s.productPosts.size : null,'в постах',s.samples.length+' на витрине','ig-products'));
         if (data.canCompetitors) {
-            const known = (s.feedKnown || s.brands.size>0) && data.hasCompetitorBrands;
-            metrics.append(metric('Конкуренты',known ? s.brands.size : null,words.brands[plurals.select(s.brands.size)],
-                known ? count(s.rivals.length,'posts')+(s.unlistedBrands.size?' · '+s.unlistedBrands.size+' не внесено':'') : '', 'ig-rivals'));
+            const known=s.feedKnown&&!s.rivalPending&&!s.rivalPartial&&data.hasCompetitorBrands&&!data.stories?.configured;
+            const detected=s.brands.size, shown=known?detected:detected?'≥ '+detected:null;
+            metrics.append(metric('Конкуренты',shown,words.brands[plurals.select(detected)],
+                detected?count(s.rivals.length,'posts')+(s.unlistedBrands.size?' · '+s.unlistedBrands.size+' не внесено':''):
+                s.rivalPending||s.rivalPartial?'Визуальная проверка не завершена':'', 'ig-rivals'));
         }
         const progress = elem('span',null,'ig-progress');
         const credit = elem('strong',s.known || s.credits ? s.credits : '—');
@@ -425,6 +427,20 @@ document.addEventListener('DOMContentLoaded', () => {
             visualPending ? 'Ленты загружены. Часть фото и видео ожидает распознавания или недоступна для проверки.' : 'Ленты проверены. Зачёт — одна публикация IDEAL FLOOR за день на каждой странице.';
         el('batch').disabled=!accounts.size || data.connection?.connected===false;
         renderAudit(rows);
+        const rivalInfo=el('rival-coverage');
+        rivalInfo.hidden=!data.canCompetitors;
+        if(data.canCompetitors){
+            const materials=[...posts.values()];
+            const recognized=materials.filter(p=>p.brands.length).length;
+            const complete=materials.filter(p=>p.competitorStatus==='complete').length;
+            const waiting=materials.filter(p=>!p.competitorStatus||['queued','not_checked'].includes(p.competitorStatus)).length;
+            const unavailable=materials.length-complete-waiting;
+            const unlisted=rows.filter(row=>{
+                const registered=new Set((row.recordedCompetitors||[]).map(brandKey));
+                return row.posts.some(p=>p.day.startsWith(data.month)&&p.brands.some(b=>!registered.has(brandKey(b))));
+            }).length;
+            rivalInfo.textContent='Конкуренты: '+recognized+' материалов с совпадениями · визуально проверено '+complete+' / '+materials.length+' · ожидают '+waiting+' · частично / недоступно '+unavailable+' · '+unlisted+' дилеров с брендами вне карточки.';
+        }
         renderStories(rows);
         renderConnection();
     }

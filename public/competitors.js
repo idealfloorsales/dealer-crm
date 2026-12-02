@@ -428,6 +428,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
             <div class="competitor-monitoring ${mon.className}">
                 <div class="competitor-monitoring-top"><strong><i class="bi bi-radar me-1"></i>Мониторинг</strong><span>${esc(mon.label)}</span></div>
+                <small>Логотип: ${c.logoUrl?'загружен':'не загружен'}</small>
                 <small>Последняя проверка: ${dateText(c.last_monitoring_date)}${c.monitoring_owner?' · '+esc(c.monitoring_owner):''}</small>
             </div>
 

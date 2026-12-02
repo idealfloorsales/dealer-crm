@@ -82,20 +82,20 @@ function candidatePairs(template,scene,bitCount){
     return [...best.values()].sort((a,b)=>a.distance-b.distance).slice(0,42);
 }
 function shapeSamples(raw,width,height){
-    const points=[];
+    const points=new Uint16Array(24*64*3);let k=0;
     for(let j=0;j<24;j++)for(let i=0;i<64;i++){
         const x=20+Math.floor((i+.5)*(width-40)/64),y=20+Math.floor((j+.5)*(height-40)/24);
-        points.push({x,y,v:raw[y*width+x],half:i<32?0:1});
+        points[k++]=x;points[k++]=y;points[k++]=raw[y*width+x];
     }
     return points;
 }
 function shapeAgrees(template,scene,p,c,s){
     if(!template?.samples?.length||!scene?.gray)return false;
     const sums=[new Float64Array(6),new Float64Array(6)];
-    for(const sample of template.samples){
-        const x=sample.x-p.a.x,y=sample.y-p.a.y,u=Math.round(p.b.x+x*c-y*s),v=Math.round(p.b.y+x*s+y*c);
+    for(let k=0;k<template.samples.length;k+=3){
+        const x=template.samples[k]-p.a.x,y=template.samples[k+1]-p.a.y,u=Math.round(p.b.x+x*c-y*s),v=Math.round(p.b.y+x*s+y*c);
         if(u<0||v<0||u>=scene.width||v>=scene.height)return false;
-        const a=sample.v,b=scene.gray[v*scene.width+u],sumsFor=sums[sample.half];
+        const a=template.samples[k+2],b=scene.gray[v*scene.width+u],sumsFor=sums[(k/3)%64<32?0:1];
         sumsFor[0]++;sumsFor[1]+=a;sumsFor[2]+=b;sumsFor[3]+=a*a;sumsFor[4]+=b*b;sumsFor[5]+=a*b;
     }
     const corr=([n,a,b,aa,bb,ab])=>{
@@ -128,16 +128,16 @@ function geometry(pairs,width,height,template,scene){
 async function createLogoMatcher(records,cacheFile){
     const sharp=require('sharp'),{features,bitCount}=require('./instagram-logo');
     const fs=require('node:fs/promises'),v8=require('node:v8');
-    const revision='logo-v2:'+sha(JSON.stringify(records.map(r=>[r.id,r.name,sha(r.logoUrl||'')])));
-    let templates=[];
+    const revision='logo-v3:'+sha(JSON.stringify(records.map(r=>[r.id,r.name,sha(r.logoUrl||'')])));
+    let templates=[],cacheHit=false;
     if(cacheFile)try{
         const stat=await fs.stat(cacheFile);
         if(stat.size<=16*1024*1024){
             const saved=v8.deserialize(await fs.readFile(cacheFile));
-            if(saved.revision===revision&&Array.isArray(saved.templates))templates=saved.templates;
+            if(saved.revision===revision&&Array.isArray(saved.templates)){templates=saved.templates;cacheHit=true;}
         }
     }catch(_){}
-    if(!templates.length)for(const group of logoGroups(records)){
+    if(!cacheHit)for(const group of logoGroups(records)){
         try{
             const source=await sharp(group.bytes,{limitInputPixels:8e6,failOn:'error'}).rotate().flatten({background:'#fff'})
                 .trim({threshold:12}).resize({width:460,height:460,fit:'inside'}).greyscale().png().toBuffer();
@@ -150,7 +150,7 @@ async function createLogoMatcher(records,cacheFile){
             }
         }catch(_){/* Unsupported reference: exact text can still work. */}
     }
-    if(cacheFile&&templates.length)try{const encoded=v8.serialize({revision,templates});if(encoded.length<=16*1024*1024){await fs.writeFile(cacheFile+'.tmp',encoded,{mode:0o600});await fs.rename(cacheFile+'.tmp',cacheFile);}}catch(_){}
+    if(cacheFile&&!cacheHit)try{const encoded=v8.serialize({revision,templates});if(encoded.length<=16*1024*1024){await fs.writeFile(cacheFile+'.tmp',encoded,{mode:0o600});await fs.rename(cacheFile+'.tmp',cacheFile);}}catch(_){}
     return {supported:new Set(templates.map(t=>t.id)),match(gray,width,height,excluded=new Set(),own=false){
         if(!templates.length)return [];
         const scene=features(gray,width,height,640);

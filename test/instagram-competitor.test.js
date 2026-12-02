@@ -64,3 +64,8 @@ test('new competitor UI and server scripts parse',()=>{
  for(const p of ['server/instagram-competitor-vision.js','server/instagram-visual.js','server/instagram-visual-queue.js','server/instagram-report.js','public/instagram-report.js','public/competitors.js'])new vm.Script(fs.readFileSync(p,'utf8'),{filename:p});
  assert.match(fs.readFileSync('public/instagram-report.html','utf8'),/value="unlisted"/);
 });
+
+test('partial OCR preserves a detected logo and marks the visual pass incomplete',async()=>{
+ const result=await analyzeMulti({assets:[{url:'image',video:false,slide:0}]},async()=>({own:null,rivals:[{brandId:'ebm',method:'logo'}],incomplete:true}),'',async u=>u);
+ assert.equal(result.status,'partial');assert.equal(result.competitorMatches[0].brandId,'ebm');
+});
