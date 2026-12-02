@@ -22,7 +22,7 @@ test('fresh stories and recent feed outrank stale backlog, but older items have 
  const normal=claimPlan(now,1),fair=claimPlan(now,4);
  assert.equal(normal[0].kind,'story');assert.equal(+normal[0].timestamp.$gte,+now-86400000);
  assert.equal(+normal[1].timestamp.$gte,+now-72*3600000);
- assert.deepEqual(fair[1],{});assert.deepEqual(normal.at(-1),{});
+ assert.deepEqual(fair[0],{});assert.deepEqual(normal.at(-1),{});
  assert.equal(pollDelay(true,2000),10000);assert.equal(pollDelay(true,40000),30000);assert.equal(pollDelay(false,1),30000);
 });
 test('manual confirmation does not duplicate incentive days and removing it preserves automatic matches',()=>{
@@ -63,4 +63,36 @@ test('modified frontend and server scripts parse and existing review controls ar
  const ui=fs.readFileSync('public/instagram-report.js','utf8');
  assert.match(ui,/review&&data\.canReview/);assert.match(ui,/Все полученные материалы за месяц/);
  assert.match(ui,/Зачётные дни/);
+});
+
+test('queue refresh uses compare-and-set and keeps existing work; active leases are never renewed',async()=>{
+ const calls=[],due=new Date('2026-12-01T00:00:00Z');
+ const input={assets:[{video:true,slide:0,url:'old',progress:{revision:2,nextFrame:18,textAt:8}}]};
+ const History={
+  bulkWrite:async writes=>calls.push({writes}),
+  find:filter=>{calls.push({find:filter});return {select:()=>({lean:async()=>[{_id:'doc',id:'18046307849837143',visualInput:input,visualDue:due}]})}},
+  updateMany:async(filter,update)=>calls.push({filter,update})
+ };
+ const q=install({History,Product:{},mongoose:{connection:{readyState:0}}});
+ await q.enqueue('shop',[{id:'18046307849837143',visualInput:{assets:[{video:true,slide:0,url:'new'}]}},{id:'18046307849837144',textMatch:true}]);
+ assert.deepEqual(calls[1].find.visualLease,{$exists:false});
+ const update=calls[2].writes[0].updateOne;
+ assert.deepEqual(update.filter.visualLease,{$exists:false});assert.equal(update.filter.visualDue,due);
+ assert.equal(update.update.$set.visualInput.assets[0].url,'new');assert.equal(update.update.$set.visualInput.assets[0].progress.nextFrame,18);
+ assert.equal(update.update.$set.visualDue,undefined);
+ assert.deepEqual(calls[3].filter.id.$in,['18046307849837144']);
+});
+test('queue does not start OCR under memory pressure and stores a matched job only under its lease',async()=>{
+ let calls=[],capacity=false,recognitions=0,lease;
+ const History={
+  findOneAndUpdate:(filter,update)=>{calls.push(filter);lease=update.$set.visualLease;return {select:()=>({lean:async()=>({_id:'fresh',kind:'post',visualInput:{assets:[{url:'new',video:false,slide:0}]}})})}},
+  updateOne:async(filter,update)=>{calls.push({filter,update});return {modifiedCount:1}}
+ };
+ const q=install({History,Product:{distinct:async()=>[]},mongoose:{connection:{readyState:1}},canRun:()=>capacity,
+   recognize:async()=>{recognitions++;return {status:'matched',method:'logo',source:'photo',slide:0}}});
+ assert.equal(await q.tick(),false);assert.equal(calls.length,0);capacity=true;
+ assert.equal(await q.tick(),true);assert.equal(recognitions,1);
+ assert.equal(calls[0]['visual.status'],'queued');assert.equal(calls[0].kind,'story');
+ assert.deepEqual(calls[1].filter,{_id:'fresh',visualLease:lease});
+ assert.equal(calls[1].update.$set.visual.status,'matched');
 });

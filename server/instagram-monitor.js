@@ -2,7 +2,7 @@
 
 const crypto = require('crypto');
 const {handle, handles} = require('../public/instagram-accounts');
-const {fieldsFor, mediaReader, parsePage, scanPeriod, localMonth, PREVIEW_SIZE} = require('./instagram-feed');
+const {fieldsFor, mediaReader, parsePage, scanPeriod, localMonth, monthStart, offsetMonth, PREVIEW_SIZE} = require('./instagram-feed');
 
 function installInstagramMonitor(options) {
     const {
@@ -523,7 +523,14 @@ function installInstagramMonitor(options) {
                 }
                 const {profile}=head;
                 const posts=head.posts.sort((a,b)=>b.timestamp-a.timestamp).slice(0,PREVIEW_SIZE);
-                if (head!==batch) await reports.archive(username,posts);
+                if (head!==batch) {
+                    const cutoff=+monthStart(offsetMonth(month,-1));
+                    await reports.archive(username,posts.map(post=>{
+                        if(+post.timestamp>=cutoff)return post;
+                        const {visualInput,...older}=post;
+                        return older;
+                    }));
+                }
                 await Snapshot.updateOne({username},{
                     $set:{dealerId:String(dealer._id),followersCount:profile.followers_count ?? null,
                         mediaCount:profile.media_count ?? null,checkedMediaCount:posts.length,

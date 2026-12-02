@@ -74,7 +74,7 @@ function claimPlan(now,turn){
     const renewed={visualSourceAt:{$gte:new Date(+now-6*3600000)}};
     // Every fourth pass gives the historical backlog a chance; do not let old
     // expired stories crowd out recently collected, still available media.
-    return turn%4===0?[freshStory,{},recent,renewed]:[freshStory,recent,renewed,{}];
+    return turn%4===0?[{},freshStory,recent,renewed]:[freshStory,recent,renewed,{}];
 }
 function pollDelay(worked,elapsed){
     return worked?Math.max(10000,Math.ceil(elapsed*0.75)):30000;

@@ -320,9 +320,9 @@ document.addEventListener('DOMContentLoaded', () => {
         const body=elem('div',null,'ig-row-body');
         if (row.coverage?.total) body.append(scanInfo(row,s));
         const types={post:0,reel:0,story:0};
-        for(const p of s.own)types[p.kind==='story'?'story':/\\/reels?\\//i.test(p.url||'')?'reel':'post']++;
+        for(const p of s.own){const type=p.kind==='story'?'story':(p.url||'').includes('/reel/')||(p.url||'').includes('/reels/')?'reel':'post';types[type]++;}
         const counts=elem('div',null,'ig-dealer-counts');
-        for(const [label,n] of [['Посты',types.post],['Reels',types.reel],['Сторис',types.story],['Зачётные дни',s.credits]]){
+        for(const [label,n] of [['Посты IDEAL FLOOR',types.post],['Reels IDEAL FLOOR',types.reel],['Сторис IDEAL FLOOR',types.story],['Зачётные дни',s.credits]]){
             const item=elem('span');item.append(elem('small',label),elem('strong',n));counts.append(item);
         }
         body.append(counts);
