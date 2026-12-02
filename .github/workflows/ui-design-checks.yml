@@ -1,0 +1,35 @@
+name: CRM visual design regression
+on:
+  pull_request:
+    paths:
+      - 'public/**'
+      - 'test/ui-design-browser.test.js'
+      - '.github/workflows/ui-design-checks.yml'
+concurrency:
+  group: crm-design-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  chromium-layout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install local browser test assets
+        run: |
+          command -v google-chrome
+          npm install --prefix "$RUNNER_TEMP/crm-ui" --no-package-lock --no-audit --no-fund --fetch-retries=2 --fetch-timeout=60000 playwright-core@1.51.1 bootstrap@5.3.3 bootstrap-icons@1.11.3
+      - name: Verify actual page HTML and shared styles in Chromium
+        env:
+          CRM_UI_SCREENSHOTS: ${{ runner.temp }}/crm-ui-screens
+        run: NODE_PATH="$RUNNER_TEMP/crm-ui/node_modules" node --test test/ui-design-browser.test.js
+      - name: Retain static visual review screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: crm-static-screens
+          path: ${{ runner.temp }}/crm-ui-screens
+          retention-days: 3
+          if-no-files-found: ignore

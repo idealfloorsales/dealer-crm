@@ -824,6 +824,9 @@ body:has(.modal.show,.offcanvas.show,.crm-mobile-sheet-backdrop.open) #crm-scrol
   }
   body :is(.crm-workspace-tabs,.market-tabs,.product-view-tabs,.pricing-view-tabs,.workshop-tabs,.workshop-stock-view-tabs,
     .training-tabs,.training-view-tabs,.sales-mobile-tabs,.template-document-tabs)
+    :is(button,a):is(.active,.is-active,[aria-selected="true"],[aria-pressed="true"]),
+  :root[data-crm-theme] body :is(.crm-workspace-tabs,.market-tabs,.product-view-tabs,.pricing-view-tabs,.workshop-tabs,.workshop-stock-view-tabs,
+    .training-tabs,.training-view-tabs,.sales-mobile-tabs,.template-document-tabs)
     :is(button,a):is(.active,.is-active,[aria-selected="true"],[aria-pressed="true"]) {
     background:var(--crm-ui-active-bg)!important;color:var(--crm-ui-active-fg)!important;
     border-color:var(--crm-ui-active-bg)!important;box-shadow:none!important;
@@ -839,7 +842,7 @@ body:has(.modal.show,.offcanvas.show,.crm-mobile-sheet-backdrop.open) #crm-scrol
   }
   body .crm-launch-copy small {color:var(--crm-ui-accent)!important}
   body .crm-instagram-launch:hover {border-color:var(--crm-ui-focus)!important}
-  body #home-instagram {
+  body #home-instagram,:root[data-crm-theme] body #home-instagram {
     --ig-card:var(--crm-ui-surface);--ig-inset:var(--crm-ui-paper);--ig-text:var(--crm-ui-neutral);
     --ig-muted:var(--crm-ui-muted);--ig-border:var(--crm-ui-border);--ig-line:var(--crm-ui-border);
     --ig-track:var(--crm-ui-border);--ig-accent:var(--crm-ui-accent);
@@ -858,7 +861,7 @@ body:has(.modal.show,.offcanvas.show,.crm-mobile-sheet-backdrop.open) #crm-scrol
   body.map-page :is(.map-search-shell,.map-dealer-card,.map-fold-toggle,.map-workspace-header) {
     border-radius:var(--crm-ui-card-radius);
   }
-  body :is(.market-tabs,.market-insights,.market-directory,.quality-shell,.quality-launch,.app-page-actions)[hidden] {display:none!important}
+  body :is(.market-tabs,.market-insights,#market-directory,.quality-shell,.quality-launch,.app-page-actions)[hidden] {display:none!important}
   @media(max-width:767.98px) {
     body :is(.cc-hero,.app-page-hero,.sales-hero,.pricing-hero,.workshop-hero,.training-hero,.audit-hero,.dealer-profile-hero) {
       border-radius:19px!important;padding:18px 16px;

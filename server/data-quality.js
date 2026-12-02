@@ -104,11 +104,11 @@ function install({app,mongoose,Dealer,DealerDisplayPrice,DealerCollectionDisplay
         if(d.status==='fulfilled'){
             const dealers=d.value;groups.push(...dealerGroups(dealers,time));
             const ids=dealers.map(d=>d._id),users=[...new Set(dealers.flatMap(handles))],month=localMonth(time);
-            const latest=(model,filter)=>model.aggregate([{$match:{dealer:{$in:ids},...filter}},{$group:{_id:'$dealer',latest:{$max:'$updatedAt'}}}]).option({maxTimeMS:6000});
+            const latest=async(model,filter)=>model.aggregate([{$match:{dealer:{$in:ids},...filter}},{$group:{_id:'$dealer',latest:{$max:'$updatedAt'}}}]).option({maxTimeMS:6000});
             const details=await Promise.allSettled([
                 Promise.all([latest(mongoose.models.DealerExhibitionCheck,{}),latest(DealerDisplayPrice,{price:{$gt:0}}),latest(DealerCollectionDisplayPrice,{price:{$gt:0}})]),
                 Promise.all([bounded(mongoose.models.InstagramPeriodScan,{username:{$in:users},month},'username checkedAt pending issue',MAX_DEALERS),
-                    mongoose.models.InstagramPostHistory.aggregate([{$match:{username:{$in:users},timestamp:{$gte:monthStart(month),$lt:monthStart(offsetMonth(month,1))}}},{$group:{_id:{$ifNull:['$competitorVisual.status','not_checked']},n:{$sum:1}}}]).option({maxTimeMS:6000})])
+                    Promise.resolve().then(()=>mongoose.models.InstagramPostHistory.aggregate([{$match:{username:{$in:users},timestamp:{$gte:monthStart(month),$lt:monthStart(offsetMonth(month,1))}}},{$group:{_id:{$ifNull:['$competitorVisual.status','not_checked']},n:{$sum:1}}}]).option({maxTimeMS:6000}))])
             ]);
             if(details[0].status==='fulfilled'){const [checks,p,c]=details[0].value;groups.push(...displayGroups(dealers,checks,[...p,...c],time));}
             else unknown.push('Выставленность и цены');
