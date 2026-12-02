@@ -6,8 +6,9 @@ const {mkdtemp,rm} = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const {VISUAL_REVISION,FRAME_STEP}=require('./instagram-visual');
+const {catalog,mergeEvidence}=require('./instagram-competitor-vision');
 
-async function processMedia(input,codes) {
+async function processMedia(input,codes,competitors=[]) {
     const directory=await mkdtemp(path.join(os.tmpdir(),'crm-ig-'));
     try {
         return await new Promise((resolve,reject)=>{
@@ -30,7 +31,7 @@ async function processMedia(input,codes) {
                 else if(checkpoint) resolve({status:'continuing',remaining:checkpoint});
                 else reject(Error('Recognition interrupted'));
             });
-            child.send({input,codes,directory});
+            child.send({input,codes,directory,competitors});
         });
     } finally { await rm(directory,{force:true,recursive:true}); }
 }
@@ -51,6 +52,75 @@ async function checkBatch(input,codes,recognize) {
     const incomplete=Boolean(input.incomplete || result.status!=='no_match');
     if (count<assets.length) return {remaining:{assets:assets.slice(count),incomplete,examined}};
     return {result:{status:!examined ? 'unavailable' : incomplete ? 'partial' : 'no_match'}};
+}
+
+async function checkMultiBatch(input,codes,recognize,records){
+    const assets=input.assets||[],video=assets.findIndex(a=>a.video);
+    const count=video===0?1:Math.min(3,video<0?assets.length:video);
+    let outcome;
+    try{outcome=await recognize({...input,assets:assets.slice(0,count),incomplete:false},codes,records);}
+    catch(_){outcome={status:'unavailable'};}
+    const ownEvidence=input.ownEvidence||outcome.ownEvidence||outcome.remaining?.ownEvidence||null;
+    const competitorMatches=mergeEvidence(input.competitorMatches,outcome.competitorMatches,outcome.remaining?.competitorMatches);
+    const state={ownEvidence,competitorMatches,multiRevision:input.multiRevision,skipOwn:input.skipOwn};
+    if(outcome.status==='continuing'&&outcome.remaining?.assets?.length)return {remaining:{...state,
+        assets:[...outcome.remaining.assets,...assets.slice(count)],incomplete:Boolean(input.incomplete||outcome.remaining.incomplete),
+        examined:Boolean(input.examined||outcome.remaining.examined)}};
+    const examined=Boolean(input.examined||outcome.status!=='unavailable');
+    const incomplete=Boolean(input.incomplete||outcome.status!=='no_match');
+    if(count<assets.length)return {remaining:{...state,assets:assets.slice(count),examined,incomplete}};
+    return {result:{...state,status:!examined?'unavailable':incomplete?'partial':'no_match'}};
+}
+function installCatalog(CompRef){
+    let cached=null,until=0,inFlight;
+    return async()=>{
+        if(!CompRef)return null;
+        if(cached&&Date.now()<until)return cached;
+        if(!inFlight)inFlight=(async()=>{
+            const rows=await CompRef.find({}).select('name logoUrl instagram').lean();
+            cached=catalog(rows);until=Date.now()+300000;return cached;
+        })().finally(()=>{inFlight=null;});
+        return inFlight;
+    };
+}
+function sameLease(row){
+    return {_id:row._id,visualDue:row.visualDue??null,visualLease:row.visualLease??null};
+}
+async function enqueueMulti(History,username,posts,directory,now=new Date()){
+    const candidates=posts.filter(p=>p.visualInput&&p.id);
+    if(!candidates.length)return;
+    const rows=await History.find({username,id:{$in:candidates.map(p=>String(p.id))}})
+        .select('id visual competitorVisual +visualInput +visualDue +visualLease').lean();
+    const byId=new Map(rows.map(r=>[String(r.id),r])),writes=[];
+    const retryBefore=+now-6*3600000;
+    for(const p of candidates){
+        const row=byId.get(String(p.id));
+        if(!row||row.visualLease&&+new Date(row.visualDue)>+now)continue;
+        const fresh=p.visualInput,previous=row.competitorVisual,own=row.visual;
+        const needOwn=!p.textMatch&&(!own||own.status==='queued'||own.status==='unavailable'||own.status==='partial'&&+new Date(own.checkedAt||0)<=retryBefore);
+        const same=previous?.revision===directory.revision;
+        const waiting=same&&previous.status==='queued'&&row.visualInput?.assets?.length;
+        const due=!same||!previous||previous.status==='queued'||(['partial','unavailable'].includes(previous.status)&&+new Date(previous.checkedAt||0)<=retryBefore);
+        const matches=mergeEvidence(previous?.matches);
+        if(waiting){
+            const input=refreshQueuedInput(row.visualInput,fresh);
+            if(input)writes.push({updateOne:{filter:sameLease(row),update:{$set:{visualInput:input,visualSourceAt:now}}}});
+            continue;
+        }
+        if(!due&&!needOwn)continue;
+        if(!fresh.assets?.length){
+            if(row.visualInput?.assets?.length)continue;
+            const set={competitorVisual:{status:'unavailable',revision:directory.revision,matches,checkedAt:now}};
+            if(needOwn)set.visual={status:'unavailable',checkedAt:now};
+            writes.push({updateOne:{filter:sameLease(row),update:{$set:set}}});
+            continue;
+        }
+        const set={visualInput:{assets:fresh.assets,incomplete:Boolean(fresh.incomplete),multiRevision:directory.revision},
+            visualDue:now,visualSourceAt:now,competitorVisual:{status:'queued',revision:directory.revision,matches}};
+        if(needOwn)set.visual={status:'queued'};
+        writes.push({updateOne:{filter:sameLease(row),update:{$set:set,$unset:{visualLease:1}}}});
+    }
+    if(writes.length)await History.bulkWrite(writes,{ordered:false});
 }
 
 // Refresh signed media locators without losing the saved frame cursor or album progress.
@@ -91,9 +161,12 @@ function memoryAvailable(){
     }catch(_){}
     return process.memoryUsage().rss<332*1024*1024;
 }
-function install({History,Product,mongoose,recognize=processMedia,canRun=memoryAvailable}) {
+function install({History,Product,CompRef,mongoose,recognize=processMedia,canRun=memoryAvailable}) {
     let busy=false, skuCache=[], cachedUntil=0, turn=0;
+    const getCatalog=installCatalog(CompRef);
     async function enqueue(username,posts) {
+        const directory=await getCatalog();
+        if(directory?.records.length)return enqueueMulti(History,username,posts,directory);
         const now=new Date(), retryBefore=new Date(+now-6*3600000);
         const writes=[];
         const fresh=new Map(posts.filter(p=>!p.textMatch&&p.visualInput?.assets?.length).map(p=>[String(p.id),p.visualInput]));
@@ -134,21 +207,48 @@ function install({History,Product,mongoose,recognize=processMedia,canRun=memoryA
             const claim=filter=>History.findOneAndUpdate(filter,
                 {$set:{visualDue:new Date(Date.now()+150000),visualLease:lease}},
                 {sort:{visualDue:1,timestamp:-1},new:true}).select('+visualInput').lean();
-            const now=new Date();
-            const due={visualDue:{$lte:now},'visual.status':'queued'};
+            const now=new Date(),directory=await getCatalog();
+            const multi=Boolean(directory?.records.length);
+            const due=multi?{visualDue:{$lte:now},$or:[{'visual.status':'queued'},{'competitorVisual.status':'queued'}]}:{visualDue:{$lte:now},'visual.status':'queued'};
             let job;
             for(const priority of claimPlan(now,++turn)){
                 job=await claim({...due,...priority});
                 if(job)break;
             }
             if (!job) return false;
-            if(job.textMatch){
+            if(job.textMatch&&!multi){
                 await History.updateOne({_id:job._id,visualLease:lease},{$unset:{visual:1,visualInput:1,visualDue:1,visualLease:1,visualSourceAt:1}});
                 return true;
             }
             if (Date.now()>=cachedUntil) {
                 skuCache=await Product.distinct('sku',{product_type:{$ne:'equipment'}});
                 cachedUntil=Date.now()+3600000;
+            }
+            if(multi){
+                const input=job.visualInput||{assets:[],incomplete:true};
+                const fresh=input.multiRevision===directory.revision;
+                // Existing own-only jobs may have discarded earlier slides.
+                const reset=fresh?input:{...input,assets:(input.assets||[]).map(({progress,...asset})=>asset),
+                    incomplete:Boolean(input.incomplete||input.examined||input.multiRevision||(input.assets||[]).some(a=>a.progress))};
+                const oldOwn=job.visual?.status==='matched'?job.visual:null;
+                const start={...reset,multiRevision:directory.revision,skipOwn:Boolean(job.textMatch||oldOwn),
+                    ownEvidence:oldOwn||input.ownEvidence||null,
+                    competitorMatches:mergeEvidence(job.competitorVisual?.matches,input.competitorMatches)};
+                const outcome=start.assets?.length?await checkMultiBatch(start,skuCache,recognize,directory.records):
+                    {result:{status:'unavailable',ownEvidence:start.ownEvidence,competitorMatches:start.competitorMatches}};
+                const evidence=outcome.remaining||outcome.result;
+                const own=evidence.ownEvidence;
+                const rivalStatus=outcome.remaining?'queued':evidence.status==='no_match'?'complete':evidence.status;
+                const set={competitorVisual:{status:rivalStatus,revision:directory.revision,matches:evidence.competitorMatches||[],
+                    ...(outcome.remaining?{}:{checkedAt:new Date()})}};
+                if(own&&!oldOwn)set.visual={...own,revision:VISUAL_REVISION,checkedAt:new Date()};
+                else if(!job.textMatch&&!oldOwn)set.visual=outcome.remaining?{status:'queued',revision:VISUAL_REVISION}:
+                    {status:evidence.status,revision:VISUAL_REVISION,checkedAt:new Date()};
+                const update=outcome.remaining?{$set:{...set,visualInput:outcome.remaining,visualDue:new Date()},$unset:{visualLease:1}}:
+                    {$set:set,$unset:{visualInput:1,visualDue:1,visualLease:1,visualSourceAt:1}};
+                const saved=await History.updateOne({_id:job._id,visualLease:lease},update);
+                if(saved.modifiedCount&&!outcome.remaining)console.info('Instagram multi-brand visual completed '+JSON.stringify({status:rivalStatus,competitors:(evidence.competitorMatches||[]).length,own:Boolean(own||job.textMatch)}));
+                return true;
             }
             const {remaining,result}=job.visualInput?.assets?.length ? await checkBatch(job.visualInput,skuCache,recognize) : {result:{status:'unavailable'}};
             // Release processed URLs. Large albums resume at their next unseen slide.
@@ -177,4 +277,4 @@ function install({History,Product,mongoose,recognize=processMedia,canRun=memoryA
     setTimeout(poll,10000).unref();
     return {enqueue,tick};
 }
-module.exports={install,processMedia,checkBatch,refreshQueuedInput,claimPlan,pollDelay};
+module.exports={install,processMedia,checkBatch,checkMultiBatch,enqueueMulti,refreshQueuedInput,claimPlan,pollDelay};
