@@ -4,6 +4,8 @@ const {brandInCaption,cdnUrl} = require('./instagram-feed');
 const VISUAL_REVISION=2;
 const FRAME_STEP=0.5;
 const FRAME_BATCH=6;
+const MULTI_FRAME_BATCH=18;
+const {createHash}=require('node:crypto');
 const {createLogoMatcher,readCompetitorPrint,mergeEvidence}=require('./instagram-competitor-vision');
 const {collector}=require('./instagram-gemini');
 
@@ -145,7 +147,7 @@ async function* frames(bytes, directory, {nextFrame=0,frameBudget=FRAME_BATCH}={
     } finally { await unlink(file).catch(()=>{}); }
 }
 
-async function analyze(input, inspect, directory, get=download, sample=frames, checkpoint=()=>{}) {
+async function analyze(input, inspect, directory, get=download, sample=frames, checkpoint=()=>{},frameBudget=FRAME_BATCH) {
     let examined=input.examined ? 1 : 0, incomplete=Boolean(input.incomplete);
     const started=Date.now();
     for (const [index,asset] of input.assets.entries()) {
@@ -164,7 +166,7 @@ async function analyze(input, inspect, directory, get=download, sample=frames, c
             let lastFrame;
             try {
                 const bytes=await get(asset.url,24*1024*1024);
-                for await(const frame of sample(bytes,directory,{nextFrame:progress.nextFrame})) {
+                for await(const frame of sample(bytes,directory,{nextFrame:progress.nextFrame,frameBudget})) {
                     // Logo matching runs on every sampled frame. OCR also runs regularly
                     // across the full duration, keeping each worker's CPU use bounded.
                     const text=frame.seconds-progress.textAt>=2 || frame.complete===true;
@@ -185,6 +187,19 @@ async function analyze(input, inspect, directory, get=download, sample=frames, c
     return {status:!examined ? 'unavailable' : incomplete ? 'partial' : 'no_match'};
 }
 
+// Cache only byte-identical frames with identical recognition settings.
+// A bounded per-child cache retains no media and cannot skip changed images.
+function memoInspect(inspect){
+    const cache=new Map();
+    return async(buffer,options={})=>{
+        if(!Buffer.isBuffer(buffer))return inspect(buffer,options);
+        const key=createHash('sha256').update(buffer).digest('hex')+':'+JSON.stringify([options.text!==false,Boolean(options.multi),options.ownNeeded!==false,[...(options.foundIds||[])].sort()]);
+        if(cache.has(key))return cache.get(key);
+        const result=await inspect(buffer,options);
+        if(!result?.incomplete){cache.set(key,result);if(cache.size>4)cache.delete(cache.keys().next().value);}
+        return result;
+    };
+}
 // Continue after an own-brand match; preserve all evidence in checkpoints.
 async function analyzeMulti(input,inspect,directory,get=download,sample=frames,checkpoint=()=>{}){
     let ownEvidence=input.ownEvidence||null,matches=input.competitorMatches||[],scanIncomplete=Boolean(input.incomplete);
@@ -196,7 +211,7 @@ async function analyzeMulti(input,inspect,directory,get=download,sample=frames,c
         if(found?.own&&!ownEvidence)ownEvidence={status:'matched',...found.own,source,slide,seconds};
         matches=mergeEvidence(matches,(found?.rivals||[]).map(r=>({...r,source,slide,seconds})));
         return null;
-    },directory,get,sample,next=>checkpoint({...next,incomplete:Boolean(next.incomplete||scanIncomplete),...evidence(),multiRevision:input.multiRevision,skipOwn:input.skipOwn}));
+    },directory,get,sample,next=>checkpoint({...next,incomplete:Boolean(next.incomplete||scanIncomplete),...evidence(),multiRevision:input.multiRevision,skipOwn:input.skipOwn}),MULTI_FRAME_BATCH);
     return {...outcome,status:scanIncomplete&&outcome.status==='no_match'?'partial':outcome.status,...evidence(),...(outcome.remaining?{remaining:{...outcome.remaining,incomplete:Boolean(outcome.remaining.incomplete||scanIncomplete),...evidence(),multiRevision:input.multiRevision,skipOwn:input.skipOwn}}:{})};
 }
 if (require.main===module) process.once('message',async ({input,codes,directory,competitors=[],logoCacheFile})=>{
@@ -206,9 +221,10 @@ if (require.main===module) process.once('message',async ({input,codes,directory,
         recognizer=await inspector(codes,competitors,logoCacheFile);
         const scan=competitors.length?analyzeMulti:analyze;
         const review=collector(input.wantGeminiSample===true);
+        const recognize=memoInspect((buffer,meta)=>recognizer.inspect(buffer,meta));
         const inspect=async(buffer,meta)=>{
             await review.capture(buffer,meta);
-            return recognizer.inspect(buffer,meta);
+            return recognize(buffer,meta);
         };
         result=await scan(input,inspect,directory,download,frames,remaining=>process.send({type:'checkpoint',remaining}));
         if(review.samples.length)result.geminiSamples=review.samples;
@@ -217,4 +233,4 @@ if (require.main===module) process.once('message',async ({input,codes,directory,
         process.send({type:'result',result},()=>process.disconnect());
     }
 });
-module.exports={analyze,analyzeMulti,inspector,readPrint,skuIndex,frames,VISUAL_REVISION,FRAME_STEP};
+module.exports={analyze,analyzeMulti,inspector,readPrint,skuIndex,frames,memoInspect,VISUAL_REVISION,FRAME_STEP,MULTI_FRAME_BATCH};

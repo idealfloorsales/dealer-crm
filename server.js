@@ -7408,6 +7408,7 @@ require('./server/ideal-workbench').install({app,mongoose,Dealer,Sales,User,Recl
 require('./server/delivery-conditions').install({app,mongoose,Dealer,AuditLog,hasPermission,isAdminUser,getDealerFilter});
 require('./server/offer-photos').registerOfferPhotos({app,CommercialOffer,validSnapshot:priceControlSnapshotValid});
 require('./server/dealer-media').registerDealerMedia({app,Dealer,Reclamation,requirePermission,getDealerFilter,getScopedDealerIds});
+require('./server/data-quality').install({app,mongoose,Dealer,DealerDisplayPrice,DealerCollectionDisplayPrice,StockImportMeta,gmailStockSync,requireAdmin,getWorkingDealerFilter});
 
 serverInstance = app.listen(PORT, '0.0.0.0', () => {
     console.log(`Server port ${PORT}`);

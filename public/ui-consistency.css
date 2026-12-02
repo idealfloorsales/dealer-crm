@@ -646,3 +646,32 @@ body:has(.modal.show,.offcanvas.show,.crm-mobile-sheet-backdrop.open) #crm-scrol
    bottom:12px!important;max-height:70dvh!important;
  }
 }
+
+
+/* Read-only quality center, same design system as employee management. */
+.quality-shell[hidden],.quality-launch[hidden]{display:none!important}
+.quality-shell{display:grid;gap:12px;margin:0 0 18px;scroll-margin-top:90px;color:var(--if-ink)}
+.quality-head,.quality-group,.quality-metric,.quality-status{background:var(--if-card);border:1px solid var(--if-line);border-radius:14px;padding:14px}
+.quality-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.quality-head h2{margin:0 0 5px;font-size:1.03rem;font-weight:800}
+.quality-head p,.quality-status{font-size:.75rem;color:var(--if-muted);margin:0;line-height:1.55}
+.quality-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}
+.quality-metric{display:grid;gap:6px;min-width:0}
+.quality-metric small,.quality-metric span,.quality-group small,.quality-item small{display:block;color:var(--if-muted);font-size:.69rem;line-height:1.55;font-weight:500;overflow-wrap:anywhere}
+.quality-metric strong{font-size:1.55rem;font-weight:800;font-variant-numeric:tabular-nums}
+.quality-groups{display:grid;gap:8px}
+.quality-group summary{display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;list-style:none;font-size:.83rem}
+.quality-group summary::-webkit-details-marker{display:none}
+.quality-group summary>div{min-width:0;display:grid;gap:4px}
+.quality-count{min-width:28px;text-align:right;font-size:1.13rem;font-variant-numeric:tabular-nums}
+.quality-group[data-level=critical] .quality-count{color:var(--if-red)}
+.quality-group[data-level=warning] .quality-count{color:var(--if-amber)}
+.quality-items{margin-top:12px;display:grid;gap:8px;max-height:420px;overflow-y:auto}
+.quality-item{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0;padding:10px 0;border-top:1px solid var(--if-line);font-size:.75rem}
+.quality-item>div{min-width:0;overflow-wrap:anywhere}
+.quality-dealer-links{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
+.quality-link{color:var(--if-red);text-decoration:none;font-weight:700}
+.quality-link:hover{text-decoration:underline}
+.quality-empty{margin:0;color:var(--if-muted);font-size:.75rem}
+.quality-launch{margin-top:8px}
+@media(max-width:680px){.quality-metrics{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}.quality-metric{padding:9px}.quality-metric strong{font-size:1.2rem}.quality-metric span{font-size:.6rem}.quality-head,.quality-group,.quality-status{padding:11px}}

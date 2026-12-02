@@ -69,3 +69,33 @@ test('partial OCR preserves a detected logo and marks the visual pass incomplete
  const result=await analyzeMulti({assets:[{url:'image',video:false,slide:0}]},async()=>({own:null,rivals:[{brandId:'ebm',method:'logo'}],incomplete:true}),'',async u=>u);
  assert.equal(result.status,'partial');assert.equal(result.competitorMatches[0].brandId,'ebm');
 });
+
+test('longer competitor batches retain half-second sample schedule and exact checkpoint',async()=>{
+ const {analyzeMulti,MULTI_FRAME_BATCH,FRAME_STEP}=require('../server/instagram-visual');
+ assert.equal(FRAME_STEP,.5);assert.equal(MULTI_FRAME_BATCH,18);
+ let budget,checkpoints=[];
+ const out=await analyzeMulti({assets:[{url:'video',video:true,slide:0}]},async()=>({own:null,rivals:[]}),'',async()=>Buffer.from('video'),
+ async function*(b,d,opts){budget=opts.frameBudget;for(let i=0;i<budget;i++)yield {buffer:'frame',seconds:i*.5,nextFrame:i+1,complete:false};},p=>checkpoints.push(p));
+ assert.equal(budget,18);assert.equal(out.remaining.assets[0].progress.nextFrame,18);assert.equal(checkpoints.length,18);
+});
+test('byte-identical frames reuse results only with identical recognition settings; changed or incomplete frames still run',async()=>{
+ const {memoInspect}=require('../server/instagram-visual');let calls=0;
+ const inspect=memoInspect(async(b,o)=>{calls++;return {own:null,rivals:[],...(b.toString()==='broken'?{incomplete:true}:{})};});
+ const a=Buffer.from('a');
+ await inspect(a,{multi:true,text:false,foundIds:['rimi']});await inspect(Buffer.from('a'),{multi:true,text:false,foundIds:['rimi']});assert.equal(calls,1);
+ await inspect(a,{multi:true,text:true,foundIds:['rimi']});await inspect(a,{multi:true,text:false,foundIds:[]});await inspect(Buffer.from('b'),{multi:true,text:false,foundIds:['rimi']});assert.equal(calls,4);
+ await inspect(Buffer.from('broken'));await inspect(Buffer.from('broken'));assert.equal(calls,6);
+});
+test('allocation-free candidate deduplication preserves exact original candidate order and distances',()=>{
+ const {candidatePairs,buckets}=require('../server/instagram-competitor-vision');
+ const count=n=>{let v=n>>>0,c=0;while(v){v=(v&(v-1))>>>0;c++;}return c;};
+ let rng=1234567;const random=()=>{rng=(Math.imul(rng,1664525)+1013904223)>>>0;return rng;};
+ const scene={points:Array.from({length:150},(_,i)=>({x:i,y:i%7})),bits:Uint32Array.from({length:1200},random)};
+ scene.buckets=buckets(scene.bits,scene.points.length);
+ const template={points:Array.from({length:25},(_,i)=>({x:i,y:i%4})),bits:new Uint32Array(200)};
+ for(let i=0;i<25;i++)for(let j=0;j<8;j++)template.bits[i*8+j]=scene.bits[(i*3)*8+j]^(j===7?1:0);
+ const original=(t,s)=>{const best=new Map();for(let i=0;i<t.points.length;i++){const candidates=new Set();for(let slot=0;slot<8;slot++){const key=slot*256+((t.bits[i*8+slot]>>>(slot%2?15:0))&255);for(const k of s.buckets.get(key)||[])candidates.add(k);}
+ let nearest=-1,first=257,second=257;for(const k of candidates){let d=0;for(let j=0;j<8;j++)d+=count(t.bits[i*8+j]^s.bits[k*8+j]);if(d<first){second=first;first=d;nearest=k;}else if(d<second)second=d;}if(nearest<0||first>58||first>=second*.82||(best.get(nearest)?.distance??257)<=first)continue;best.set(nearest,{a:t.points[i],b:s.points[nearest],distance:first});}return [...best.values()].sort((a,b)=>a.distance-b.distance).slice(0,42);};
+ const expected=original(template,scene);assert.ok(expected.length>10);
+ assert.deepEqual(candidatePairs(template,scene,count),expected);assert.deepEqual(candidatePairs(template,scene,count),expected);
+});

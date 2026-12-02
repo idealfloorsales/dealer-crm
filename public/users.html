@@ -299,7 +299,7 @@
       <span id="audit-page-label">1 / 1</span>
       <button id="audit-next" type="button"><i class="bi bi-chevron-right"></i></button>
     </div>
-  </section><section id="employee-management-section" data-employee-page="management" hidden><div class="crm-section-heading"><div><h2>Управление</h2><p>Учётные записи, роли, рабочие зоны и шаблоны документов.</p></div><button class="team-primary" type="button" onclick="openUserModal()"><i class="bi bi-person-plus"></i> Добавить сотрудника</button></div><div class="crm-management-list" id="team-access-list"></div><div id="team-document-slot"></div></section></main><div class="modal fade" id="audit-detail-modal" tabindex="-1">
+  </section><section id="employee-management-section" data-employee-page="management" hidden><div class="crm-section-heading"><div><h2>Управление</h2><p>Учётные записи, роли, рабочие зоны и шаблоны документов.</p></div><button class="team-primary" type="button" onclick="openUserModal()"><i class="bi bi-person-plus"></i> Добавить сотрудника</button></div><section id="crm-data-quality" class="quality-shell" hidden aria-labelledby="quality-title"></section><div class="crm-management-list" id="team-access-list"></div><div id="team-document-slot"></div></section></main><div class="modal fade" id="audit-detail-modal" tabindex="-1">
     <div class="modal-dialog modal-xl modal-dialog-scrollable modal-dialog-centered">
       <div class="modal-content audit-detail-modal">
         <div class="modal-header">
@@ -885,5 +885,5 @@
 <script src="employee-kpi.js?v={{VER}}"></script>
 <script src="telegram-client.js?v={{VER}}"></script>
 <script src="backups-client.js?v={{VER}}"></script>
-<script defer src="audit.js?v={{VER}}"></script></body>
+<script defer src="data-quality.js?v={{VER}}"></script><script defer src="audit.js?v={{VER}}"></script></body>
 </html>

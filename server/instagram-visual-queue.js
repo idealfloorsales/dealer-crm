@@ -155,7 +155,7 @@ function claimPlan(now,turn){
     return turn%4===0?[{},freshStory,recent,renewed]:[freshStory,recent,renewed,{}];
 }
 function pollDelay(worked,elapsed){
-    return worked?Math.max(10000,Math.ceil(elapsed*0.75)):30000;
+    return worked?Math.max(5000,Math.ceil(elapsed*0.75)):30000;
 }
 function memoryAvailable(){
     // One child only. Leave room for its native/WASM allocations and CRM API.
@@ -246,6 +246,7 @@ function install({History,Product,CompRef,mongoose,reviewer,recognize=processMed
                     competitorMatches:mergeEvidence(job.competitorVisual?.matches,input.competitorMatches)};
                 // Capture only when the administrator has opted in and the small queue has room.
                 const wantGeminiSample=Boolean(reviewer&&await reviewer.canSample(job).catch(()=>false));
+                const started=Date.now();
                 const outcome=start.assets?.length?await checkMultiBatch({...start,wantGeminiSample},skuCache,recognize,directory.records):
                     {result:{status:'unavailable',ownEvidence:start.ownEvidence,competitorMatches:start.competitorMatches}};
                 const evidence=outcome.remaining||outcome.result;
@@ -258,13 +259,14 @@ function install({History,Product,CompRef,mongoose,reviewer,recognize=processMed
                     {status:evidence.status,revision:VISUAL_REVISION,checkedAt:new Date()};
                 const update=outcome.remaining?{$set:{...set,visualInput:outcome.remaining,visualDue:new Date()},$unset:{visualLease:1}}:
                     {$set:set,$unset:{visualInput:1,visualDue:1,visualLease:1,visualSourceAt:1}};
+                if(!outcome.remaining&&job.textMatch&&!oldOwn&&job.visual?.status==='queued')update.$unset.visual=1;
                 const saved=await History.updateOne({_id:job._id,visualLease:lease},update);
                 // Review failures must never roll back or interrupt local recognition.
                 if(saved.modifiedCount&&wantGeminiSample&&outcome.geminiSamples?.length&&
                     (!(own||job.textMatch||job.manualReview?.confirmed)||!evidence.competitorMatches?.length)){
                     await reviewer.enqueue(job,outcome.geminiSamples).catch(error=>console.warn('Instagram Gemini enqueue interrupted',error.name));
                 }
-                if(saved.modifiedCount&&!outcome.remaining)console.info('Instagram multi-brand visual completed '+JSON.stringify({status:rivalStatus,competitors:(evidence.competitorMatches||[]).length,own:Boolean(own||job.textMatch)}));
+                if(saved.modifiedCount)console.info('Instagram multi-brand visual batch '+JSON.stringify({status:rivalStatus,kind:job.kind||'post',video:Boolean(start.assets?.[0]?.video),elapsedMs:Date.now()-started,nextFrame:outcome.remaining?.assets?.[0]?.progress?.nextFrame||0,competitors:(evidence.competitorMatches||[]).length,own:Boolean(own||job.textMatch)}));
                 return true;
             }
             const {remaining,result}=job.visualInput?.assets?.length ? await checkBatch(job.visualInput,skuCache,recognize) : {result:{status:'unavailable'}};
