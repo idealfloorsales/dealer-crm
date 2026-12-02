@@ -140,4 +140,4 @@ async function matchesLogo(gray, width, height) {
     Object.assign(scene,{gray,width,height});
     return refs.some(ref => agrees(ref,scene));
 }
-module.exports = {matchesLogo};
+module.exports = {matchesLogo,features,bitCount};

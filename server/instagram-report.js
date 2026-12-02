@@ -21,9 +21,11 @@ function competitorDirectory(records) {
         const name = String(record.name || '').trim().replace(/\s+/g,' ');
         if (!name) continue;
         const key = normalize(name);
-        if (!byName.has(key)) byName.set(key,{name,pattern:matcher(name),accounts:new Set()});
+        if (['китай','china','ideal floor','idealfloor','идеал флор','идеал флоор'].includes(key)) continue;
+        if (!byName.has(key)) byName.set(key,{name,pattern:key==='ideal'?null:matcher(name),accounts:new Set(),ids:new Set()});
+        if(record._id!=null||record.id!=null)byName.get(key).ids.add(String(record._id??record.id));
         const accounts = byName.get(key).accounts;
-        if (handle(name) === key) accounts.add(key);
+        if (handle(name) === key && key!=='ideal') accounts.add(key);
         const account = handle(record.instagram);
         if (account) accounts.add(account);
     }
@@ -103,11 +105,18 @@ function classify(posts, products, competitors, revealProducts=true) {
         }
         const namedSkus = [...names].filter(sku=>!codes.has(sku));
         const skus = [...codes,...namedSkus];
-        const brands = competitors.filter(c=>c.pattern?.test(prose) || accounts.some(a=>c.accounts?.has(a))).map(c=>c.name);
+        const competitorEvidence=[];
+        const brands=competitors.filter(c=>{
+            const text=Boolean(c.pattern?.test(prose)||accounts.some(a=>c.accounts?.has(a)));
+            const matches=(post.competitorVisual?.matches||[]).filter(m=>c.ids?.has(String(m.brandId)));
+            for(const m of matches)competitorEvidence.push({brand:c.name,method:m.method,source:m.source,slide:m.slide,seconds:m.seconds});
+            if(text)competitorEvidence.push({brand:c.name,method:'caption'});
+            return text||matches.length>0;
+        }).map(c=>c.name);
         const interactions = [post.likeCount, post.commentsCount].every(Number.isFinite)
             ? post.likeCount + post.commentsCount : null;
         return { id: post.id, username: post.username, day: dayOf(post.timestamp), skus:revealProducts ? skus : [], namedSkus:revealProducts ? namedSkus : [],
-            brands, ideal:Boolean(hasBrand || skus.length || post.visual?.status==='matched' || post.manualReview?.confirmed===true),
+            brands,competitorEvidence,competitorStatus:competitors.length?(post.competitorVisual?.status||'not_checked'):undefined, ideal:Boolean(hasBrand || skus.length || post.visual?.status==='matched' || post.manualReview?.confirmed===true),
             manualConfirmed:post.manualReview?.confirmed===true,
             kind:post.kind || 'post',visual:publicVisual(post),
             visualSku:revealProducts && post.visual?.status==='matched' && post.visual.method==='sku' ? post.visual.sku : undefined,
@@ -120,6 +129,7 @@ function install(options) {
     const schema = new mongoose.Schema({ username: String, id: String, timestamp: Date, caption: String,
         kind:String, permalink: String, textMatch: Boolean, likeCount: Number, commentsCount: Number,
         visual: {type:new mongoose.Schema({status:String,method:String,sku:String,source:String,slide:Number,seconds:Number,revision:Number,checkedThrough:Number,checkedAt:Date},{_id:false})},
+        competitorVisual:{type:new mongoose.Schema({status:String,revision:String,checkedAt:Date,matches:[{_id:false,brandId:String,method:String,source:String,slide:Number,seconds:Number}]},{_id:false})},
         manualReview:{type:new mongoose.Schema({confirmed:Boolean,reviewedAt:Date,reviewedBy:String,reason:String},{_id:false})},
         manualReviewHistory:{type:[new mongoose.Schema({confirmed:Boolean,reviewedAt:Date,reviewedBy:String,reason:String},{_id:false})],select:false,default:undefined},
         visualInput:{type:mongoose.Schema.Types.Mixed,select:false},visualLease:{type:String,select:false},visualDue:{type:Date,select:false},visualSourceAt:{type:Date,select:false} });
@@ -128,7 +138,7 @@ function install(options) {
     schema.index({ visualDue:1, timestamp:-1 },{partialFilterExpression:{visualDue:{$type:'date'}}});
     const History = mongoose.model('InstagramPostHistory', schema);
     installReview({...options,History});
-    const visualQueue=require('./instagram-visual-queue').install({History,Product,mongoose});
+    const visualQueue=require('./instagram-visual-queue').install({History,Product,CompRef,mongoose});
     const dailySchema = new mongoose.Schema({ dealer: String, day: String, sku: String, sqm: Number });
     dailySchema.index({ dealer: 1, day: 1, sku: 1 }, { unique: true });
     const Daily = mongoose.model('InstagramReportDailySales', dailySchema);
@@ -298,14 +308,14 @@ function install(options) {
             const before = previous(month);
             const next = offsetMonth(month,1);
             const [dealers, catalog, rivals] = await Promise.all([
-                Dealer.find(getWorkingDealerFilter(getDealerFilter(req))).select('dealer_id name city region_sector responsible instagram instagram_extra products').sort({name:1}).lean(),
+                Dealer.find(getWorkingDealerFilter(getDealerFilter(req))).select('dealer_id name city region_sector responsible instagram instagram_extra products competitors').sort({name:1}).lean(),
                 Product.find({ product_type: { $ne: 'equipment' } }).select(canMatrix ? 'sku name collection is_archived' : 'sku name').lean(),
                 canCompetitors ? CompRef.find({}).select('name instagram').lean() : []
             ]);
             const handles = [...new Set(dealers.flatMap(dealerHandles))];
             const ids = dealers.map(d => String(d._id));
             const [posts, snapshots, sales, daily, scans, connection] = await Promise.all([
-                History.find({ username: { $in: handles }, timestamp: { $gte: monthStart(before), $lt: monthStart(next) } }).select('username id timestamp caption textMatch visual kind permalink likeCount commentsCount manualReview').lean(),
+                History.find({ username: { $in: handles }, timestamp: { $gte: monthStart(before), $lt: monthStart(next) } }).select('username id timestamp caption textMatch visual kind permalink likeCount commentsCount manualReview'+(canCompetitors?' competitorVisual':'')).lean(),
                 Snapshot.find({username:{$in:handles}}).select('username fetchedAt').lean(),
                 canSales ? Sales.find({ dealerId:{$in:ids}, month, isCustom:{$ne:true} }).select('dealerId fact').lean() : [],
                 canSales ? Daily.find({ dealer:{$in:ids},day:{$gte:month+'-01',$lte:month+'-31'} }).lean() : [],
@@ -331,12 +341,14 @@ function install(options) {
                 return { id, name:d.name, code:d.dealer_id, city:d.city, sector:d.region_sector, manager:d.responsible,
                     username:usernames[0], usernames, coverage,previousCoverage:periodCoverage(usernames,before,byScan,now),checkedProfiles:dates.length, hasMonthCheck:dates.some(date=>dayOf(date).startsWith(month)),
                     checked:dates.length === usernames.length && dates.length ? new Date(Math.min(...dates.map(Number))) : null, displayed:canMatrix ? (d.products || []).map(String) : [],
+                    recordedCompetitors:canCompetitors?[...new Set((d.competitors||[]).map(c=>normalize(c.brand).trim()).filter(Boolean))]:[],
                     posts:usernames.flatMap(name=>grouped.get(name)||[]), daily:daily.filter(s => s.dealer === id).map(s => ({day:s.day,sku:s.sku,sqm:s.sqm})),
                     sales:facts.length ? facts.reduce((a,s)=>a+s.fact,0) : null };
             });
             res.json({month, rows, stories:await stories.status(handles),connection:connectionStatus(connection),canManageConnection:req.user?.role==='admin' && req.user?.permissions?.is_admin===true,
                 canReview:req.user?.role==='admin' && req.user?.permissions?.is_admin===true,
                 canSales, canMatrix, canCompetitors, hasCompetitorBrands:brands.length > 0,
+                competitorNames:canCompetitors?brands.map(c=>c.name):[],
                 canImport:canSales && hasPermission(req,'can_edit_sales_fact'),
                 catalog:canMatrix ? catalog.map(p => ({id:String(p._id),sku:p.sku,name:p.name,collection:p.collection,archived:p.is_archived})) : []});
         } catch (err) { console.warn('Instagram report failed',err?.name || 'Error'); if(!res.headersSent) res.status(500).json({error:'Не удалось загрузить отчёт Instagram'}); }

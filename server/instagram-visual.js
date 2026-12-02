@@ -4,6 +4,7 @@ const {brandInCaption,cdnUrl} = require('./instagram-feed');
 const VISUAL_REVISION=2;
 const FRAME_STEP=0.5;
 const FRAME_BATCH=6;
+const {createLogoMatcher,readCompetitorPrint,mergeEvidence}=require('./instagram-competitor-vision');
 
 async function download(value, maxBytes) {
     let url = cdnUrl(value);
@@ -66,27 +67,37 @@ function readPrint(blocks, codes) {
 
 // The media processor lives in a short-lived child so OCR and video decoding
 // release their native/WASM heaps after each post.
-async function inspector(codes) {
+async function inspector(codes,competitors=[],logoCacheFile) {
     const sharp = require('sharp');
     const {matchesLogo} = require('./instagram-logo');
     const {createWorker,PSM} = require('tesseract.js');
     const path = require('node:path');
     const skus=skuIndex(codes);
-    let ocr;
+    let ocr,logoMatcher;
     sharp.cache(false); sharp.concurrency(1);
     return {
-        async inspect(buffer,{text=true}={}) {
+        async inspect(buffer,{text=true,multi=false,ownNeeded=true,foundIds=[]}={}) {
             const {data,info}=await sharp(buffer,{limitInputPixels:30e6,failOn:'error'}).rotate()
                 .flatten({background:'#fff'}).resize({width:960,height:960,fit:'inside'}).greyscale()
                 .raw().toBuffer({resolveWithObject:true});
-            if (await matchesLogo(data,info.width,info.height)) return {method:'logo'};
+            let own=null;
             const raw={width:info.width,height:info.height,channels:1};
-            for (const [size,angle] of [[470,0],[960,-12],[960,12]]) {
-                const view=await sharp(data,{raw}).rotate(angle,{background:'#aaa'}).resize({width:size,height:size,fit:'inside'})
-                    .greyscale().raw().toBuffer({resolveWithObject:true});
-                if (await matchesLogo(view.data,view.info.width,view.info.height)) return {method:'logo'};
+            if(ownNeeded){
+                if(await matchesLogo(data,info.width,info.height))own={method:'logo'};
+                if(!own)for (const [size,angle] of [[470,0],[960,-12],[960,12]]) {
+                    const view=await sharp(data,{raw}).rotate(angle,{background:'#aaa'}).resize({width:size,height:size,fit:'inside'})
+                        .greyscale().raw().toBuffer({resolveWithObject:true});
+                    if(await matchesLogo(view.data,view.info.width,view.info.height)){own={method:'logo'};break;}
+                }
             }
-            if (!text) return null;
+            if(own&&!multi)return own;
+            let rivals=[];
+            if(multi&&competitors.length){
+                if(!logoMatcher)logoMatcher=await createLogoMatcher(competitors,logoCacheFile);
+                rivals=logoMatcher.match(data,info.width,info.height,new Set(foundIds),Boolean(own)||!ownNeeded);
+            }
+            if(!text)return multi?{own,rivals}:own;
+            try{
             if (!ocr) {
                 ocr=await createWorker('eng',1,{langPath:path.join(path.dirname(require.resolve('@tesseract.js-data/eng')),'4.0.0_best_int'),
                     cacheMethod:'none',errorHandler:()=>{}});
@@ -94,7 +105,10 @@ async function inspector(codes) {
             }
             const png=await sharp(data,{raw}).normalize().png().toBuffer();
             const {data:output}=await ocr.recognize(png,{}, {blocks:true,text:false});
-            return readPrint(output.blocks,skus);
+            if(ownNeeded&&!own)own=readPrint(output.blocks,skus);
+            if(multi)return {own,rivals:mergeEvidence(rivals,readCompetitorPrint(output.blocks,competitors))};
+            return own;
+            }catch(error){if(multi)return {own,rivals,incomplete:true};throw error;}
         },
         async close() { if (ocr) await ocr.terminate(); }
     };
@@ -140,7 +154,7 @@ async function analyze(input, inspect, directory, get=download, sample=frames, c
         const still=asset.video ? (!progress.coverChecked && asset.thumbnail) : asset.url || asset.thumbnail;
         if(still) {
             try {
-                const found=await inspect(await get(still,8*1024*1024));examined++;
+                const found=await inspect(await get(still,8*1024*1024),{source:asset.video?'cover':'photo',slide:asset.slide});examined++;
                 if(found) return {status:'matched',...found,source:asset.video ? 'cover' : 'photo',slide:asset.slide};
             } catch (_) {incomplete=true;}
             progress.coverChecked=true;
@@ -153,7 +167,7 @@ async function analyze(input, inspect, directory, get=download, sample=frames, c
                     // Logo matching runs on every sampled frame. OCR also runs regularly
                     // across the full duration, keeping each worker's CPU use bounded.
                     const text=frame.seconds-progress.textAt>=2 || frame.complete===true;
-                    const found=await inspect(frame.buffer,{text});examined++;
+                    const found=await inspect(frame.buffer,{text,source:'frame',slide:asset.slide,seconds:frame.seconds});examined++;
                     if(found) return {status:'matched',...found,source:'frame',seconds:frame.seconds,slide:asset.slide};
                     if(text) progress.textAt=frame.seconds;
                     if(Number.isSafeInteger(frame.nextFrame)) {
@@ -170,15 +184,30 @@ async function analyze(input, inspect, directory, get=download, sample=frames, c
     return {status:!examined ? 'unavailable' : incomplete ? 'partial' : 'no_match'};
 }
 
-if (require.main===module) process.once('message',async ({input,codes,directory})=>{
+// Continue after an own-brand match; preserve all evidence in checkpoints.
+async function analyzeMulti(input,inspect,directory,get=download,sample=frames,checkpoint=()=>{}){
+    let ownEvidence=input.ownEvidence||null,matches=input.competitorMatches||[],scanIncomplete=Boolean(input.incomplete);
+    const evidence=()=>({ownEvidence,competitorMatches:matches});
+    const outcome=await analyze(input,async(buffer,options={})=>{
+        const {source,slide,seconds}=options;
+        const found=await inspect(buffer,{...options,multi:true,ownNeeded:!input.skipOwn&&!ownEvidence,foundIds:matches.map(m=>m.brandId)});
+        if(found?.incomplete)scanIncomplete=true;
+        if(found?.own&&!ownEvidence)ownEvidence={status:'matched',...found.own,source,slide,seconds};
+        matches=mergeEvidence(matches,(found?.rivals||[]).map(r=>({...r,source,slide,seconds})));
+        return null;
+    },directory,get,sample,next=>checkpoint({...next,incomplete:Boolean(next.incomplete||scanIncomplete),...evidence(),multiRevision:input.multiRevision,skipOwn:input.skipOwn}));
+    return {...outcome,status:scanIncomplete&&outcome.status==='no_match'?'partial':outcome.status,...evidence(),...(outcome.remaining?{remaining:{...outcome.remaining,incomplete:Boolean(outcome.remaining.incomplete||scanIncomplete),...evidence(),multiRevision:input.multiRevision,skipOwn:input.skipOwn}}:{})};
+}
+if (require.main===module) process.once('message',async ({input,codes,directory,competitors=[],logoCacheFile})=>{
     let recognizer;
     let result={status:'unavailable'};
     try {
-        recognizer=await inspector(codes);
-        result=await analyze(input,recognizer.inspect,directory,download,frames,remaining=>process.send({type:'checkpoint',remaining}));
+        recognizer=await inspector(codes,competitors,logoCacheFile);
+        const scan=competitors.length?analyzeMulti:analyze;
+        result=await scan(input,recognizer.inspect,directory,download,frames,remaining=>process.send({type:'checkpoint',remaining}));
     } finally {
         await recognizer?.close();
         process.send({type:'result',result},()=>process.disconnect());
     }
 });
-module.exports={analyze,inspector,readPrint,skuIndex,frames,VISUAL_REVISION,FRAME_STEP};
+module.exports={analyze,analyzeMulti,inspector,readPrint,skuIndex,frames,VISUAL_REVISION,FRAME_STEP};
