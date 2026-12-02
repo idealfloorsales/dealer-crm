@@ -27,7 +27,7 @@ jobs:
       - name: Run all unit, integration, permission, calculation and media tests
         run: |
           export NODE_PATH="$RUNNER_TEMP/crm-full/node_modules"
-          find test -maxdepth 1 -name '*.test.js' ! -name 'ui-design-browser.test.js' ! -name 'backup-mongodb-rehearsal.test.js' ! -name 'sales-mongodb.test.js' -print0 | sort -z | xargs -0 node --test --test-concurrency=2
+          find test -maxdepth 1 -name '*.test.js' ! -name '*-browser.test.js' ! -name 'backup-mongodb-rehearsal.test.js' ! -name 'sales-mongodb.test.js' -print0 | sort -z | xargs -0 node --test --test-concurrency=2
 
   sales-mongodb:
     runs-on: ubuntu-latest

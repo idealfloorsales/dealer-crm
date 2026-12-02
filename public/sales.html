@@ -212,11 +212,23 @@
                 </div>
             <div class="tab-pane fade" id="sales-radar-pane" role="tabpanel" aria-labelledby="sales-radar-tab"><section class="sales-intelligence" id="sales-intelligence">
             <header class="sales-intelligence-head">
-                <div><h2><i class="bi bi-radar me-2"></i>Радар продаж</h2><p>Автоматически находит дилеров с замедлением продаж и показывает сигналы для проверки.</p></div>
+                <div><h2><i class="bi bi-radar me-2"></i>Радар продаж</h2><p>Вся рабочая сеть: снижение, рост, стабильные продажи и дилеры, которым нужно дополнить данные.</p></div>
                 <button type="button" id="sales-intelligence-refresh" class="sales-intelligence-refresh"><i class="bi bi-arrow-clockwise me-1"></i>Обновить анализ</button>
             </header>
             <div id="sales-intelligence-kpis" class="sales-intelligence-kpis"><div class="sales-intelligence-empty">Загружаем историю продаж…</div></div>
+            <p id="sales-radar-period" class="sales-intelligence-note" role="status"></p>
+            <div class="sales-radar-controls">
+                <label>Найти дилера<input id="sales-radar-search" type="search" class="form-control" placeholder="Название, код, город или ответственный"></label>
+                <label>Показать<select id="sales-radar-filter" class="form-select" aria-controls="sales-intelligence-list">
+                    <option value="all">Вся рабочая сеть</option><option value="compared">Дилеров в сравнении</option>
+                    <option value="decline">Снижение от 20%</option><option value="critical">Критическое от 40%</option>
+                    <option value="growth">Рост от 15%</option><option value="unavailable">Без сравнения</option>
+                    <option value="watch">Наблюдение</option><option value="stable">Без значимых изменений</option>
+                </select></label>
+                <button type="button" id="sales-radar-reset" class="sales-intelligence-refresh">Сбросить</button>
+            </div>
             <div id="sales-intelligence-regions" class="sales-intelligence-regions"></div>
+            <h3 id="sales-radar-results" class="sales-radar-results" aria-live="polite"></h3>
             <div id="sales-intelligence-list" class="sales-intelligence-list"></div>
         </section></div>
             <div class="tab-pane fade" id="sales-motivation-pane" role="tabpanel" aria-labelledby="sales-motivation-tab"><section class="motivation-payout-panel" id="motivation-payouts-panel">
@@ -297,6 +309,7 @@
     <script src="ui-consistency.js?v={{VER}}"></script>
     <script src="motivation.js?v={{VER}}"></script>
     <script src="sales-changes.js?v={{VER}}"></script>
+    <script src="sales-radar.js?v={{VER}}"></script>
     <script src="sales.js?v={{VER}}"></script>
     <script>if ('serviceWorker' in navigator) { navigator.serviceWorker.register('/sw.js').catch(err => console.error(err)); }</script>
 </body>

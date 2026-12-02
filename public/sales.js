@@ -72,6 +72,14 @@ document.addEventListener('DOMContentLoaded', () => {
     let salesIntelligenceDirty = false;
     let salesIntelligencePromise = null;
     let salesIntelligenceTimer = null;
+    let salesIntelligencePeriod = '';
+    let salesIntelligencePendingPeriod = '';
+    let salesIntelligenceRequest = 0;
+    let salesIntelligenceAbort = null;
+    let salesRadarFilter = 'all';
+    let salesRadarQuery = '';
+    let salesRadarRegion = '';
+    let salesRadarReport = null;
     
     // Загрузка настроек видимости планов
     let planVisibility = CRMUI.readStoredJSON('sales_plan_config', {}, value => value !== null && typeof value === 'object' && !Array.isArray(value));
@@ -91,36 +99,43 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function loadSalesIntelligence(force) {
         if(!salesIntelligenceKpis||!salesIntelligenceList)return Promise.resolve();
-        if(window.CRMAuth&& !CRMAuth.can('can_view_sales')) {
+        if(window.CRMAuth&&!CRMAuth.can('can_view_sales')) {
             document.getElementById('sales-intelligence')?.setAttribute('hidden','');
             return Promise.resolve();
         }
-        if(salesIntelligencePromise) {
-            if(force)salesIntelligenceDirty=true;
-            return salesIntelligencePromise;
+        const current=salesIntelligenceToday();
+        if(!/^20\d{2}-(0[1-9]|1[0-2])$/.test(monthPicker.value))return Promise.resolve();
+        const range=CRMSalesRadar.period(monthPicker.value,current.month),key=range.from+':'+range.to;
+        if(salesIntelligencePromise&&salesIntelligencePendingPeriod===key&&!force)return salesIntelligencePromise;
+        if(salesIntelligenceLoaded&&salesIntelligencePeriod===key&&!force&&!salesIntelligenceDirty){
+            renderSalesIntelligence(salesIntelligenceRows);return Promise.resolve();
         }
-        if(salesIntelligenceLoaded&&!force&&!salesIntelligenceDirty) {
-            renderSalesIntelligence(salesIntelligenceRows);
-            return Promise.resolve();
-        }
-        salesIntelligenceDirty=false;
+        const request=++salesIntelligenceRequest;
+        salesIntelligenceAbort?.abort();salesIntelligenceAbort=new AbortController();
+        salesIntelligencePendingPeriod=key;salesIntelligenceLoaded=false;salesIntelligenceDirty=false;
+        salesRadarReport=null;
+        const periodNode=document.getElementById('sales-radar-period');if(periodNode)periodNode.textContent='Загружаем историю для выбранного периода…';
+        document.getElementById('sales-radar-method')?.remove();
         salesIntelligenceKpis.innerHTML='<div class="sales-intelligence-empty"><span class="spinner-border spinner-border-sm me-2"></span>Сверяем продажи по периодам…</div>';
-        salesIntelligencePromise=fetch(API_SALES+'?months=16&context=sales')
+        salesIntelligenceRegions.innerHTML='';salesIntelligenceList.innerHTML='';
+        const results=document.getElementById('sales-radar-results');if(results)results.textContent='Загрузка анализа…';
+        salesIntelligencePromise=fetch(API_SALES+'?'+new URLSearchParams({fromMonth:range.from,toMonth:range.to,context:'sales'}),{signal:salesIntelligenceAbort.signal})
             .then(response=>{if(!response.ok)throw new Error('Не удалось получить историю продаж');return response.json();})
             .then(rows=>{
+                if(request!==salesIntelligenceRequest)return;
                 if(!Array.isArray(rows))throw new Error('Сервер вернул неверный формат продаж');
-                salesIntelligenceRows=rows;
-                salesIntelligenceLoaded=true;
+                salesIntelligenceRows=rows;salesIntelligencePeriod=key;salesIntelligenceLoaded=true;
                 renderSalesIntelligence(rows);
                 if(salesIntelligenceDirty)scheduleSalesIntelligenceRefresh();
             })
             .catch(error=>{
+                if(request!==salesIntelligenceRequest||error.name==='AbortError')return;
                 salesIntelligenceLoaded=false;
                 salesIntelligenceKpis.innerHTML='<div class="sales-intelligence-empty"><i class="bi bi-exclamation-circle me-2"></i>'+escapeHtml(error.message||'Не удалось рассчитать аналитику')+'</div>';
-                salesIntelligenceRegions.innerHTML='';
-                salesIntelligenceList.innerHTML='';
+                salesIntelligenceRegions.innerHTML='';salesIntelligenceList.innerHTML='';
+                if(results)results.textContent='Анализ не загружен. Нажмите «Обновить анализ».';
             })
-            .finally(()=>{salesIntelligencePromise=null;});
+            .finally(()=>{if(request===salesIntelligenceRequest)salesIntelligencePromise=null;});
         return salesIntelligencePromise;
     }
 
@@ -138,156 +153,58 @@ document.addEventListener('DOMContentLoaded', () => {
     function renderSalesIntelligence(rows) {
         if(!salesIntelligenceKpis||!salesIntelligenceList)return;
         const current=salesIntelligenceToday();
-        const months=Array.from({length:16},(_,index)=>salesMonthOffset(current.month,-index));
-        const monthParts=current.month.split('-').map(Number);
-        const daysInCurrentMonth=new Date(Date.UTC(monthParts[0],monthParts[1],0)).getUTCDate();
-        const recentKeys=[-3,-2,-1].map(offset=>salesMonthOffset(current.month,offset));
-        const previousKeys=[-6,-5,-4].map(offset=>salesMonthOffset(current.month,offset));
-        const yearAgoKeys=[-15,-14,-13].map(offset=>salesMonthOffset(current.month,offset));
-        const dealers=(Array.isArray(allDealers)?allDealers:[]).filter(dealer=>dealer&&dealer.status!=='potential'&&dealer.status!=='archive');
-        const byDealer=new Map();
-        (Array.isArray(rows)?rows:[]).filter(row=>row&&!row.isCustom&&!String(row.dealerId||'').startsWith('PLAN_'))
-            .forEach(row=>{
-                const id=String(row.dealerId||'');
-                const month=String(row.month||'');
-                if(!id||!months.includes(month))return;
-                if(!byDealer.has(id))byDealer.set(id,{sales:new Map(),present:new Set()});
-                const item=byDealer.get(id);
-                item.present.add(month);
-                item.sales.set(month,(item.sales.get(month)||0)+(Number(row.fact)||0));
-            });
-        const area=value=>Math.round(Number(value)||0).toLocaleString('ru-RU');
-        const average=(sales,keys)=>keys.reduce((sum,key)=>sum+(sales.get(key)||0),0)/keys.length;
-        const fmtPercent=value=>(value>0?'+':'')+Math.round(value)+'%';
-        const analyzed=[];
-        const insufficientRows=[];
-        for(const dealer of dealers) {
-            const id=String(dealer.id||dealer._id||'');
-            const record=byDealer.get(id);
-            if(!id||!record){insufficientRows.push({dealer,reason:'Нет записей истории продаж'});continue;}
-            const recentCoverage=recentKeys.filter(key=>record.present.has(key)).length;
-            const previousCoverage=previousKeys.filter(key=>record.present.has(key)).length;
-            if(recentCoverage<2||previousCoverage<2){insufficientRows.push({dealer,reason:'Записей по месяцам: '+recentCoverage+'/3 и '+previousCoverage+'/3'});continue;}
-            const recentAvg=average(record.sales,recentKeys);
-            const previousAvg=average(record.sales,previousKeys);
-            if(previousAvg<=0){insufficientRows.push({dealer,reason:'Нулевая база сравнения — процент изменения не определяется'});continue;}
-            const change=(recentAvg-previousAvg)/previousAvg*100;
-            const yearCoverage=yearAgoKeys.filter(key=>record.present.has(key)).length;
-            const yearAvg=average(record.sales,yearAgoKeys);
-            const yearChange=yearCoverage>=2&&yearAvg>0?(recentAvg-yearAvg)/yearAvg*100:null;
-            let severity=change<=-40?3:change<=-20?2:change<=-10?1:0;
-            const clues=[];
-            const actions=[];
-            const competitors=Array.isArray(dealer.competitors)?dealer.competitors:[];
-            const products=Array.isArray(dealer.products)?dealer.products:[];
-            const completed=(Array.isArray(dealer.visits)?dealer.visits:[]).filter(visit=>visit&&visit.isCompleted&&visit.date)
-                .map(visit=>new Date(visit.date)).filter(date=>!Number.isNaN(date.getTime())&&+date<=Date.now()).sort((a,b)=>b-a);
-            const daysSince=completed.length?Math.max(0,Math.floor((Date.now()-completed[0].getTime())/86400000)):null;
-            const activeMonths=recentKeys.filter(key=>(record.sales.get(key)||0)>0).length;
-            const currentFact=record.sales.get(current.month);
-            const currentElapsed=current.day/daysInCurrentMonth;
-            const currentPace=currentFact==null?null:currentFact/Math.max(currentElapsed,.1);
-            if(current.day>=10&&currentPace!=null&&recentAvg>0&&currentPace<recentAvg*.75&&severity<1) {
-                severity=1;
-                clues.push('Текущий месячный темп пока ниже недавнего среднего.');
-            } else if(current.day>=10&&currentPace==null) {
-                clues.push('Факт за текущий месяц ещё не внесён — проверьте актуальность данных.');
-            }
-            if(yearChange!=null&&yearChange>=-8&&change<=-20) {
-                clues.push('Сравнение с теми же месяцами прошлого года мягче: возможен сезонный эффект; проверьте его, но сигнал падения сохраняется.');
-            } else if(yearChange!=null&&yearChange<=-20) {
-                clues.push('Продажи также ниже того же периода прошлого года.');
-            }
-            if(competitors.length) {
-                clues.push('В CRM отмечены конкуренты ('+competitors.length+'). Это фактор для проверки, не доказанная причина.');
-                actions.push('Уточнить, какие марки и предложения конкурента дилер продаёт активнее.');
-            }
-            if(daysSince==null||daysSince>45) {
-                clues.push(daysSince==null?'Нет завершённого визита в CRM.':'Последний визит был '+daysSince+' дн. назад.');
-                actions.push('Запланировать визит и проверить продажи, выкладку, ценники и обратную связь продавцов.');
-            }
-            if(products.length===0) {
-                clues.push('В матрице дилера не отмечены наши товары.');
-                actions.push('Сверить фактическую выкладку и подобрать подходящие декоры.');
-            }
-            actions.push('Сверить цену и наличие ходовых позиций; при необходимости подготовить адресное предложение.');
-            actions.push('После контакта проверить, изменился ли темп заказов в следующем месяце.');
-            if(severity>0)analyzed.push({
-                dealer,id,change,recentAvg,previousAvg,recentCoverage,previousCoverage,
-                yearChange,yearCoverage,activeMonths,daysSince,competitors:competitors.length,products:products.length,
-                severity,clues,actions
-            });
-        }
-        const growing=dealers.map(dealer=>{
-            const id=String(dealer.id||dealer._id||'');
-            const record=byDealer.get(id);
-            if(!record)return null;
-            const recentCoverage=recentKeys.filter(key=>record.present.has(key)).length;
-            const previousCoverage=previousKeys.filter(key=>record.present.has(key)).length;
-            if(recentCoverage<2||previousCoverage<2)return null;
-            const recentAvg=average(record.sales,recentKeys),previousAvg=average(record.sales,previousKeys);
-            if(previousAvg<=0)return null;
-            const change=(recentAvg-previousAvg)/previousAvg*100;
-            return change>=15?{dealer,id,change,recentAvg,previousAvg,recentCoverage,previousCoverage}:null;
-        }).filter(Boolean).sort((a,b)=>b.change-a.change);
-        analyzed.sort((a,b)=>b.severity-a.severity||a.change-b.change);
-        const critical=analyzed.filter(item=>item.severity>=3).length;
-        const growingCount=growing.length;
-        const insufficient=insufficientRows.length;
-        salesIntelligenceKpis.innerHTML=
-            '<article class="sales-intelligence-kpi"><span>Дилеров в сравнении</span><strong>'+Math.max(0,dealers.length-insufficient)+'</strong></article>'+
-            '<article class="sales-intelligence-kpi is-critical"><span>Снижение от 20%</span><strong>'+analyzed.filter(item=>item.severity>=2).length+'</strong></article>'+
-            '<article class="sales-intelligence-kpi is-critical"><span>Критическое от 40%</span><strong>'+critical+'</strong></article>'+
-            '<article class="sales-intelligence-kpi is-growth"><span>Рост от 15%</span><strong>'+growingCount+'</strong></article>';
-        const groups=new Map();
-        analyzed.filter(item=>item.change<=-20).forEach(item=>{
-            const city=String(item.dealer.city||'').trim();
-            const sector=String(item.dealer.region_sector||'').trim();
-            const label=[city,sector].filter(Boolean).join(' · ')||'Регион не указан';
-            if(!groups.has(label))groups.set(label,[]);
-            groups.get(label).push(item);
-        });
-        const regional=[...groups.entries()].filter(([,items])=>items.length>=2).sort((a,b)=>b[1].length-a[1].length);
-        salesIntelligenceRegions.innerHTML=regional.map(([label,items])=>
-            '<article class="sales-intelligence-region"><strong><i class="bi bi-geo-alt me-1"></i>'+escapeHtml(label)+': '+items.length+' дилера с сигналом</strong><span>Снижение может быть общим для территории. Сверьте локальный спрос, наличие товара и предложения конкурентов у этих точек.</span></article>'
-        ).join('');
-        const canMakeTask=typeof window!=='undefined'&&Boolean(window.CRMAuth?.can('can_manage_visits')&&window.CRMAuth?.can('can_view_dealers')&&window.CRMAuth?.user?.role!=='guest');
-        const dealerCards=analyzed.map(item=>{
+        salesRadarReport=CRMSalesRadar.analyze(allDealers,rows,{month:monthPicker.value||current.month,currentMonth:current.month,day:current.day});
+        renderSalesRadarView();
+    }
+
+    function renderSalesRadarView() {
+        const report=salesRadarReport;if(!report)return;
+        const titles=CRMSalesRadar.filters;
+        if(!Object.hasOwn(titles,salesRadarFilter))salesRadarFilter='all';
+        const cards=[['all',''],['compared',''],['decline','is-critical'],['critical','is-critical'],['growth','is-growth'],['unavailable','']];
+        salesIntelligenceKpis.innerHTML=cards.map(([key,tone])=>'<button type="button" class="sales-intelligence-kpi '+tone+'" data-radar-filter="'+key+'" aria-controls="sales-intelligence-list" aria-pressed="'+(salesRadarFilter===key&&!salesRadarRegion)+'"><span>'+titles[key]+'</span><strong>'+report.counts[key]+'</strong><small>'+(key==='decline'?'Включая критическое снижение':key==='unavailable'?'История, нулевая или отрицательная база':'Показать список')+'</small></button>').join('');
+        const p=report.period;
+        const monthLabel=m=>new Intl.DateTimeFormat('ru-RU',{timeZone:'UTC',month:'long',year:'numeric'}).format(new Date(m+'-01T12:00:00Z'));
+        const range=keys=>monthLabel(keys[0])+' — '+monthLabel(keys.at(-1));
+        const periodNode=document.getElementById('sales-radar-period');
+        if(periodNode)periodNode.textContent=(p.future?'Выбран будущий месяц. Анализ доступен по последним завершённым периодам. ':'')+'Сравнение: '+range(p.recent)+' против '+range(p.previous)+'. Вся рабочая сеть: '+report.counts.all+'; в сравнении: '+report.counts.compared+'; без сравнения: '+report.counts.unavailable+'. Потенциальные и архивные дилеры не включены.';
+        salesIntelligenceRegions.innerHTML=report.regions.map(r=>'<button type="button" class="sales-intelligence-region" data-radar-region="'+escapeHtml(r.key)+'" aria-controls="sales-intelligence-list" aria-pressed="'+(salesRadarRegion===r.key)+'"><strong><i class="bi bi-geo-alt me-1"></i>'+escapeHtml(r.label)+': '+r.count+' с падением от 20%</strong><span>Показать этих дилеров. Общий сигнал территории не доказывает единую причину.</span></button>').join('');
+        const base=CRMSalesRadar.select(report,salesRadarFilter,'',salesRadarRegion),visible=CRMSalesRadar.select(report,salesRadarFilter,salesRadarQuery,salesRadarRegion);
+        const results=document.getElementById('sales-radar-results'),region=report.regions.find(r=>r.key===salesRadarRegion);
+        if(results)results.textContent=(region?region.label+' — ':titles[salesRadarFilter]+' — ')+'показано '+visible.length+' из '+base.length;
+        const picker=document.getElementById('sales-radar-filter');if(picker)picker.value=salesRadarFilter;
+        const area=value=>new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2}).format(value);
+        const canMakeTask=Boolean(window.CRMAuth?.can('can_manage_visits')&&window.CRMAuth?.can('can_view_dealers')&&window.CRMAuth?.user?.role!=='guest');
+        salesIntelligenceList.innerHTML=visible.map(item=>{
             const dealer=item.dealer;
-            const id=String(dealer.id||dealer._id||'');
-            const level=item.severity>=3?'Критично':item.severity===2?'Падение': 'Наблюдение';
-            const badgeClass=item.severity===1?'is-watch':'';
-            const preliminary=item.recentCoverage<3||item.previousCoverage<3;
-            const city=String(dealer.city||'');
-            const sector=String(dealer.region_sector||'');
-            const location=[city,sector].filter(Boolean).join(' · ');
-            const yearText=item.yearChange==null?'':' · тот же период год назад '+fmtPercent(item.yearChange);
-            const clues=item.clues.map(clue=>'<span>'+escapeHtml(clue)+'</span>').join('');
+            const label=!item.comparable?'Без сравнения':item.severity>=3?'Критично':item.severity===2?'Падение':item.growth?'Рост':item.severity===1?'Наблюдение':'Без значимых изменений';
+            const tone=!item.comparable||item.severity===1?'is-watch':item.growth?'is-growth':item.severity===0?'is-stable':'';
+            const preliminary=item.comparable&&(item.recentCoverage<3||item.previousCoverage<3);
+            const link='dealer.html?id='+encodeURIComponent(item.id);
             const actions=item.actions.map((action,index)=>(index+1)+'. '+escapeHtml(action)).join('<br>');
-            return '<article class="sales-intelligence-dealer '+(item.severity>=3?'is-critical':'')+'"><div class="sales-intelligence-dealer-main">'+
-                '<div class="sales-intelligence-dealer-title"><a href="dealer.html?id='+encodeURIComponent(id)+'">'+escapeHtml(dealer.name||'Дилер')+'</a><span class="sales-intelligence-badge '+badgeClass+'">'+level+'</span>'+(preliminary?'<span class="sales-intelligence-badge is-watch">Предварительно</span>':'')+'</div>'+
-                '<div class="sales-intelligence-meta">'+escapeHtml(location)+' · '+escapeHtml(dealer.responsible||'Ответственный не указан')+'</div>'+
-                '<div class="sales-intelligence-stats"><span>Последние 3 мес.: '+area(item.recentAvg*3)+' м²</span><span>Предыдущие 3 мес.: '+area(item.previousAvg*3)+' м²</span><span>Динамика: '+fmtPercent(item.change)+'</span><span>Данные: '+item.recentCoverage+'/3 и '+item.previousCoverage+'/3 мес.'+escapeHtml(yearText)+'</span></div>'+
-                (clues?'<div class="sales-intelligence-clues">'+clues+'</div>':'')+
-                '<div class="sales-intelligence-meta mt-2"><strong>План действий</strong><br>'+actions+'</div></div>'+
-                '<div class="sales-intelligence-task-actions"><a class="sales-intelligence-action" href="dealer.html?id='+encodeURIComponent(id)+'">Открыть дилера <i class="bi bi-arrow-up-right"></i></a>'+
-                (canMakeTask?'<button type="button" class="sales-intelligence-action" data-radar-task="'+escapeHtml(id)+'" data-radar-title="'+escapeHtml(item.actions.slice(0,2).join(' ').slice(0,500))+'"><i class="bi bi-check2-square"></i> Создать задачу</button>':'')+'</div></article>';
-        });
-        const growthCards=growing.map(item=>
-            '<article class="sales-intelligence-dealer"><div class="sales-intelligence-dealer-main"><div class="sales-intelligence-dealer-title"><a href="dealer.html?id='+encodeURIComponent(item.id)+'">'+escapeHtml(item.dealer.name||'Дилер')+'</a><span class="sales-intelligence-badge" style="background:rgba(40,130,80,.12);color:#287749">Рост '+fmtPercent(item.change)+'</span></div>'+
-            '<div class="sales-intelligence-meta">'+escapeHtml([item.dealer.city,item.dealer.region_sector].filter(Boolean).join(' · '))+' · '+area(item.recentAvg*3)+' м² за последние 3 месяца · записи '+item.recentCoverage+'/3 и '+item.previousCoverage+'/3'+(item.recentCoverage<3||item.previousCoverage<3?' · предварительно':'')+'</div></div>'+
-            '<a class="sales-intelligence-action" href="dealer.html?id='+encodeURIComponent(item.id)+'">Посмотреть подход <i class="bi bi-arrow-up-right"></i></a></article>'
-        );
-        const disclaimer='Сравнение: последние 3 календарно завершённых месяца против предыдущих 3. Отсутствие строки продаж трактуется как 0 (как в сводке); если записей меньше 3/3, результат предварительный. Проверяйте полноту внесённого факта.';
-        const more=(cards,limit,label)=>cards.slice(0,limit).join('')+(cards.length>limit?'<details class="sales-intelligence-note"><summary>'+escapeHtml(label)+' · ещё '+(cards.length-limit)+'</summary><div class="sales-intelligence-list">'+cards.slice(limit).join('')+'</div></details>':'');
-        const insufficientDetail=insufficient?'<details class="sales-intelligence-note"><summary>Недостаточно истории для сравнения: '+insufficient+' дилеров</summary><div class="sales-intelligence-list">'+insufficientRows.map(item=>'<article class="sales-intelligence-dealer"><div><div class="sales-intelligence-dealer-title"><a href="dealer.html?id='+encodeURIComponent(String(item.dealer.id||item.dealer._id||''))+'">'+escapeHtml(item.dealer.name||'Дилер')+'</a></div><div class="sales-intelligence-meta">'+escapeHtml(item.reason)+'</div></div></article>').join('')+'</div></details>':'';
-        salesIntelligenceList.innerHTML=analyzed.length
-            ? '<div class="sales-intelligence-note"><i class="bi bi-info-circle me-1"></i>'+escapeHtml(disclaimer)+' Для причин используем только отмеченные факты CRM; менеджер подтверждает их у дилера.</div>'+more(dealerCards,20,'Остальные дилеры с сигналом')+
-              (growing.length?'<div class="sales-intelligence-note mt-2"><i class="bi bi-graph-up-arrow me-1"></i><strong>Точки роста</strong> — дилеры с увеличением темпа минимум на 15%.</div>'+more(growthCards,5,'Остальные точки роста'):'')+
-              insufficientDetail
-            : '<div class="sales-intelligence-empty"><i class="bi bi-check2-circle me-2"></i>Снижение от 10% не обнаружено среди дилеров с достаточной историей.</div>'+
-              (growing.length?'<div class="sales-intelligence-note mt-2"><strong>Точки роста</strong> — дилеры с увеличением темпа минимум на 15%.</div>'+more(growthCards,5,'Остальные точки роста'):'')+
-              insufficientDetail;
+            const detail=(item.reason?'<p class="sales-intelligence-reason">'+escapeHtml(item.reason)+'</p>':'')+
+                (item.clues.length?'<div class="sales-intelligence-clues">'+item.clues.map(clue=>'<span>'+escapeHtml(clue)+'</span>').join('')+'</div>':'')+
+                '<details class="sales-radar-details"><summary>Факты и план действий</summary><div class="sales-intelligence-meta">'+actions+'</div>'+
+                (canMakeTask?'<button type="button" class="sales-intelligence-action" data-radar-task="'+escapeHtml(item.id)+'" data-radar-title="'+escapeHtml(item.actions.slice(0,2).join(' ').slice(0,500))+'"><i class="bi bi-check2-square"></i> Создать задачу</button>':'')+'</details>';
+            return '<article class="sales-intelligence-dealer '+(item.severity>=3?'is-critical':'')+'" data-radar-dealer="'+escapeHtml(item.id)+'"><div class="sales-intelligence-dealer-main">'+
+                '<div class="sales-intelligence-dealer-title"><a href="'+link+'">'+escapeHtml(dealer.name||'Дилер')+'</a><span class="sales-intelligence-badge '+tone+'">'+label+'</span>'+(preliminary?'<span class="sales-intelligence-badge is-watch">Предварительно</span>':'')+'</div>'+
+                '<div class="sales-intelligence-meta">'+escapeHtml([dealer.city,dealer.region_sector,dealer.responsible].filter(Boolean).join(' · '))+'</div>'+
+                '<div class="sales-intelligence-stats"><span>Последние 3 мес.: '+(item.recentCoverage?area(item.recentTotal)+' м²':'нет записей')+'</span><span>Предыдущие 3 мес.: '+(item.previousCoverage?area(item.previousTotal)+' м²':'нет записей')+'</span><span>Динамика: '+CRMSalesRadar.percent(item.change)+'</span><span>Записи: '+item.recentCoverage+'/3 и '+item.previousCoverage+'/3 мес.</span>'+(item.yearChange!==null?'<span>К тому же периоду год назад: '+CRMSalesRadar.percent(item.yearChange)+'</span>':'')+'</div>'+detail+'</div>'+
+                '<div class="sales-intelligence-task-actions"><a class="sales-intelligence-action" href="'+link+'">Открыть дилера</a></div></article>';
+        }).join('')||'<div class="sales-intelligence-empty">'+(report.counts.all?'Нет дилеров по выбранным условиям. Сбросьте поиск или выберите другую карточку.':'Рабочих дилеров в доступной сети нет.')+'</div>';
+        if(periodNode){
+            const note=document.createElement('details');note.className='sales-intelligence-note sales-radar-method';
+            note.innerHTML='<summary>Как считаются показатели</summary><p>Отсутствие строки продаж трактуется как 0, как в сводке. Для процента нужно хотя бы 2 месяца с записями в каждом периоде и положительная база. При покрытии 2/3 результат предварительный. Каждый рабочий дилер есть в общем списке; причина отсутствия процента указана в его карточке.</p><p>«Критическое от 40%» входит в «Снижение от 20%». Это пересекающиеся выборки, их нельзя складывать. Текущий темп — отдельный предварительный сигнал; причина снижения требует проверки у дилера.</p>';
+            document.getElementById('sales-radar-method')?.remove();note.id='sales-radar-method';salesIntelligenceList.after(note);
+        }
+    }
+
+    function setSalesRadarFilter(key,{region='',clearSearch=false,focus=false}={}) {
+        if(!Object.hasOwn(CRMSalesRadar.filters,key))return;
+        salesRadarFilter=key;salesRadarRegion=region;
+        if(clearSearch){salesRadarQuery='';const input=document.getElementById('sales-radar-search');if(input)input.value='';}
+        renderSalesRadarView();
+        if(focus)salesIntelligenceKpis.querySelector('[data-radar-filter="'+key+'"]')?.focus({preventScroll:true});
     }
 
     async function init() {
@@ -306,6 +223,15 @@ document.addEventListener('DOMContentLoaded', () => {
 
         await loadSectors();
         if(salesIntelligenceRefresh)salesIntelligenceRefresh.addEventListener('click',()=>loadSalesIntelligence(true));
+        salesIntelligenceKpis?.addEventListener('click',event=>{
+            const button=event.target.closest('[data-radar-filter]');if(button)setSalesRadarFilter(button.dataset.radarFilter,{clearSearch:true,focus:true});
+        });
+        salesIntelligenceRegions?.addEventListener('click',event=>{
+            const button=event.target.closest('[data-radar-region]');if(button)setSalesRadarFilter('decline',{region:button.dataset.radarRegion,clearSearch:true});
+        });
+        document.getElementById('sales-radar-search')?.addEventListener('input',event=>{salesRadarQuery=event.target.value;renderSalesRadarView();});
+        document.getElementById('sales-radar-filter')?.addEventListener('change',event=>setSalesRadarFilter(event.target.value));
+        document.getElementById('sales-radar-reset')?.addEventListener('click',()=>setSalesRadarFilter('all',{clearSearch:true}));
         document.querySelectorAll('[data-sales-module-tab]').forEach(tab=>tab.addEventListener('shown.bs.tab',event=>{
             if(event.target?.getAttribute('data-bs-target')==='#sales-radar-pane')loadSalesIntelligence(false);
         }));
@@ -483,7 +409,7 @@ document.addEventListener('DOMContentLoaded', () => {
             isLoading = false;
             clearDirty();
             renderAll();
-            if(salesIntelligenceLoaded)renderSalesIntelligence(salesIntelligenceRows);
+            if(salesIntelligenceLoaded||salesRadarIsActive())void loadSalesIntelligence(false);
             updateLastModifiedText();
             setSaveButtonState(canEditFact || canEditPlan ? 'saved' : 'readonly');
         } catch (e) {

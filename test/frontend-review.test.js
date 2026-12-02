@@ -25,7 +25,7 @@ test('damaged and wrong-shaped UI settings fall back without stopping the page',
 
 function salesHarness(){
  const pending=[];let renders=0;const c=vm.createContext({monthPicker:{value:'2026-10'},loadRequest:0,isLoading:false,saveBtn:{disabled:false},printBtn:{disabled:false},summaryList:{innerHTML:'old'},performanceCards:{innerHTML:'old'},container:{innerHTML:''},loadedMonth:'',allDealers:[],currentSales:[],salesBaseline:[],saveConflict:false,salesIntelligenceLoaded:false,salesIntelligenceRows:[],renderSalesIntelligence(){},API_DEALERS:'/api/dealers',API_SALES:'/api/sales',canEditFact:true,canEditPlan:true,
- cancelScheduledAutoSave(){},clearDirty(){},renderAll(){renders++;},updateLastModifiedText(){},setSaveButtonState(){},escapeHtml:s=>String(s).replace(/[<>]/g,''),fetch(url){return new Promise(resolve=>pending.push({url,resolve}));}});
+ cancelScheduledAutoSave(){},clearDirty(){},renderAll(){renders++;},salesRadarIsActive:()=>false,loadSalesIntelligence(){},updateLastModifiedText(){},setSaveButtonState(){},escapeHtml:s=>String(s).replace(/[<>]/g,''),fetch(url){return new Promise(resolve=>pending.push({url,resolve}));}});
  vm.runInContext(between(read('sales.js'),'    async function loadData()', '    function updateLastModifiedText()'),c);
  return {c,pending,renders:()=>renders,reply(offset,month){pending[offset].resolve({ok:true,json:async()=>[{id:'d'+month}]});pending[offset+1].resolve({ok:true,json:async()=>[{dealerId:'d'+month,fact:Number(month)}]});}};
 }
