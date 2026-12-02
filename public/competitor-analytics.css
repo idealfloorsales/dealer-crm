@@ -42,3 +42,5 @@
 [data-crm-theme=dark] .market-tabs button[aria-selected=true]{background:#ddd9d4;color:#212225}
 [data-crm-theme=dark] .market-warning,[data-crm-theme=dark] .market-signal.is-review strong{color:#e4ae69}
 @media(max-width:680px){.market-tabs button{font-size:.68rem;padding:10px 8px}.market-controls>div{flex-basis:100%}.market-controls label{flex:1;min-width:110px}.market-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.market-controls,.market-card,.market-filterbar{padding:12px}.market-table th,.market-table td{padding:8px 6px}}
+
+.competitors-page .competitors-hero .app-page-actions[hidden]{display:none!important}

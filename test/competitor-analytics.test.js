@@ -49,3 +49,8 @@ test('analytics interface uses separate lazy-loaded tabs and safe text rendering
  for(const tab of ['directory','analysis','monitor'])assert.ok(html.includes('data-market-tab="'+tab+'"'));
  assert.match(html,/id="market-insights"[^>]*hidden/);new vm.Script(js);assert.match(js,/textContent/);assert.doesNotMatch(js,/innerHTML\s*=/);
 });
+
+test('city filter cannot erase shared-account ambiguity',()=>{
+ const result=summarize({dealers:[b],references:refs,posts:[sample('1','2026-12-01','shared',['RIMI'])],scans:new Map(),month,now,canSales:false,periodCoverage,accountDealerCounts:new Map([['shared',2]])});
+ assert.equal(result.rows.find(r=>r.name==='RIMI').unlisted[0].shared,true);
+});

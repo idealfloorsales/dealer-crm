@@ -78,7 +78,8 @@ const ALLOWED_ORIGINS = new Set([
 ].filter(Boolean).map(value => String(value).replace(/\/+$/, '')));
 
 app.use(helmet({
-    contentSecurityPolicy: false,
+    // Phase 1: compatible restrictions; inline scripts still require a separate migration.
+    contentSecurityPolicy: {useDefaults:false,directives:{baseUri:["'self'"],objectSrc:["'none'"],frameAncestors:["'self'"]}},
     crossOriginEmbedderPolicy: false
 }));
 app.use(express.json({ limit: '50mb' }));

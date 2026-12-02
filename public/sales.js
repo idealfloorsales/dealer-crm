@@ -249,6 +249,7 @@ document.addEventListener('DOMContentLoaded', () => {
         salesIntelligenceRegions.innerHTML=regional.map(([label,items])=>
             '<article class="sales-intelligence-region"><strong><i class="bi bi-geo-alt me-1"></i>'+escapeHtml(label)+': '+items.length+' дилера с сигналом</strong><span>Снижение может быть общим для территории. Сверьте локальный спрос, наличие товара и предложения конкурентов у этих точек.</span></article>'
         ).join('');
+        const canMakeTask=typeof window!=='undefined'&&Boolean(window.CRMAuth?.can('can_manage_visits')&&window.CRMAuth?.can('can_view_dealers')&&window.CRMAuth?.user?.role!=='guest');
         const dealerCards=analyzed.map(item=>{
             const dealer=item.dealer;
             const id=String(dealer.id||dealer._id||'');
@@ -267,7 +268,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 '<div class="sales-intelligence-stats"><span>Последние 3 мес.: '+area(item.recentAvg*3)+' м²</span><span>Предыдущие 3 мес.: '+area(item.previousAvg*3)+' м²</span><span>Динамика: '+fmtPercent(item.change)+'</span><span>Данные: '+item.recentCoverage+'/3 и '+item.previousCoverage+'/3 мес.'+escapeHtml(yearText)+'</span></div>'+
                 (clues?'<div class="sales-intelligence-clues">'+clues+'</div>':'')+
                 '<div class="sales-intelligence-meta mt-2"><strong>План действий</strong><br>'+actions+'</div></div>'+
-                '<a class="sales-intelligence-action" href="dealer.html?id='+encodeURIComponent(id)+'">Открыть дилера <i class="bi bi-arrow-up-right"></i></a></article>';
+                '<div class="sales-intelligence-task-actions"><a class="sales-intelligence-action" href="dealer.html?id='+encodeURIComponent(id)+'">Открыть дилера <i class="bi bi-arrow-up-right"></i></a>'+
+                (canMakeTask?'<button type="button" class="sales-intelligence-action" data-radar-task="'+escapeHtml(id)+'" data-radar-title="'+escapeHtml(item.actions.slice(0,2).join(' ').slice(0,500))+'"><i class="bi bi-check2-square"></i> Создать задачу</button>':'')+'</div></article>';
         });
         const growthCards=growing.map(item=>
             '<article class="sales-intelligence-dealer"><div class="sales-intelligence-dealer-main"><div class="sales-intelligence-dealer-title"><a href="dealer.html?id='+encodeURIComponent(item.id)+'">'+escapeHtml(item.dealer.name||'Дилер')+'</a><span class="sales-intelligence-badge" style="background:rgba(40,130,80,.12);color:#287749">Рост '+fmtPercent(item.change)+'</span></div>'+
@@ -1650,5 +1652,11 @@ window.addEventListener('afterprint',()=>window.close());
         e.returnValue = '';
     });
 
+    salesIntelligenceList?.addEventListener('click',event=>{
+        const button=event.target.closest('[data-radar-task]');if(!button)return;
+        if(!window.CRMAuth?.can('can_manage_visits')||!window.CRMAuth?.can('can_view_dealers'))return;
+        if(!window.__idealWorkbench){window.showToast?.('Рабочий план ещё не загрузился. Повторите действие.','warning');return;}
+        window.dispatchEvent(new CustomEvent('ideal-workbench-radar-task',{detail:{dealerId:button.dataset.radarTask,title:button.dataset.radarTitle}}));
+    });
     init();
 });

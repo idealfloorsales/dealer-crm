@@ -20,7 +20,11 @@ jobs:
         with:
           node-version: '20'
       - name: Workspace regression checks
-        run: node --test test/workspace-navigation.test.js test/sales-summary.test.js test/instagram-stories.test.js test/instagram-coverage.test.js test/instagram-report.test.js test/instagram-feed.test.js test/instagram-recognition-review.test.js test/instagram-competitor.test.js test/instagram-gemini.test.js test/auth-sessions.test.js test/frontend-review.test.js test/competitor-analytics.test.js
+        run: node --test test/workspace-navigation.test.js test/sales-summary.test.js test/instagram-stories.test.js test/instagram-coverage.test.js test/instagram-report.test.js test/instagram-feed.test.js test/instagram-recognition-review.test.js test/instagram-competitor.test.js test/instagram-gemini.test.js test/auth-sessions.test.js test/frontend-review.test.js test/competitor-analytics.test.js test/security-headers.test.js
+      - name: Test existing workbench authorization and task outcomes
+        run: |
+          npm install --prefix "$RUNNER_TEMP/workbench-test" --no-package-lock --no-audit --no-fund --fetch-retries=2 --fetch-timeout=60000 express@4.19.2
+          NODE_PATH="$RUNNER_TEMP/workbench-test/node_modules" node --test test/ideal-workbench.test.js
       - name: Test actual raster and video recognition
         timeout-minutes: 7
         run: |

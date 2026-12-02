@@ -29,7 +29,7 @@ function salesSignals(sales,month,now){
     }
     return {signals,recent,prior};
 }
-function summarize({dealers,references,posts,scans,month,now,canSales,sales,periodCoverage}){
+function summarize({dealers,references,posts,scans,month,now,canSales,sales,periodCoverage,accountDealerCounts}){
     const before=offsetMonth(month,-1),allAccounts=new Map(),registered=new Map(),brands=new Map();
     for(const dealer of dealers){
         const id=idOf(dealer);
@@ -96,7 +96,7 @@ function summarize({dealers,references,posts,scans,month,now,canSales,sales,peri
             if(!missing.length)continue;
             let signal=row.unlisted.get(post.username);
             if(!signal){
-                signal={username:post.username,shared:related.length>1,recordedSome:missing.length<related.length,
+                signal={username:post.username,shared:(accountDealerCounts?.get(post.username)||related.length)>1,recordedSome:missing.length<related.length,
                     candidates:missing.map(d=>({id:idOf(d),name:d.name,city:cityOf(d)})),count:0,day:'',url:'',methods:[]};
                 row.unlisted.set(post.username,signal);
             }
@@ -137,6 +137,7 @@ function install({app,Dealer,CompRef,History,Scan,Sales,requirePermission,hasPer
             ]);
             if(references.length>1000)throw Error('ANALYTICS_TOO_LARGE');
             const cities=distinct(scoped.map(cityOf)).sort((a,b)=>a.localeCompare(b,'ru'));
+            const accountDealerCounts=new Map();for(const d of scoped)for(const name of handles(d))accountDealerCounts.set(name,(accountDealerCounts.get(name)||0)+1);
             const dealers=req.query.city?scoped.filter(d=>cityOf(d)===req.query.city):scoped;
             const ids=dealers.map(idOf),usernames=distinct(dealers.flatMap(handles)),before=offsetMonth(month,-1),next=offsetMonth(month,1);
             const anchor=month===localMonth(time)?before:month;
@@ -148,7 +149,7 @@ function install({app,Dealer,CompRef,History,Scan,Sales,requirePermission,hasPer
             ]);
             const scans=new Map(scanRows.map(row=>[row.username+'/'+row.month,row]));
             const posts=classify(raw,[],competitorDirectory(references),false);
-            const result=summarize({dealers,references,posts,scans,month,now:time,canSales,sales,periodCoverage});
+            const result=summarize({dealers,references,posts,scans,month,now:time,canSales,sales,periodCoverage,accountDealerCounts});
             res.set('Cache-Control','private, no-store');
             res.json({...result,city:req.query.city||'',availableCities:cities});
         }catch(error){console.warn('Competitor analytics unavailable',error.name);res.status(503).json({error:'Не удалось рассчитать полную аналитику. Попробуйте позже или выберите город.'});}
