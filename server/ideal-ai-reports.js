@@ -67,7 +67,7 @@ function salesAnalysisReport(dealers,sales,requestedMonth,now){
   if(!severity)continue;
   const competitors=Array.isArray(d.competitors)?d.competitors:[];
   const products=Array.isArray(d.products)?d.products:[];
-  const visits=(Array.isArray(d.visits)?d.visits:[]).filter(v=>v&&v.isCompleted&&/^\\d{4}-\\d{2}-\\d{2}/.test(v.date||'')).map(v=>String(v.date).slice(0,10)).filter(v=>v<=cal.today&&!Number.isNaN(Date.parse(v+'T00:00:00Z'))).sort();
+  const visits=(Array.isArray(d.visits)?d.visits:[]).filter(v=>v&&v.isCompleted&&/^\d{4}-\d{2}-\d{2}/.test(v.date||'')).map(v=>String(v.date).slice(0,10)).filter(v=>v<=cal.today&&!Number.isNaN(Date.parse(v+'T00:00:00Z'))).sort();
   const lastVisit=visits[visits.length-1]||null;
   const daysSince=lastVisit?Math.floor((Date.parse(cal.today+'T00:00:00Z')-Date.parse(lastVisit+'T00:00:00Z'))/86400000):null;
   const facts=[];
@@ -75,7 +75,7 @@ function salesAnalysisReport(dealers,sales,requestedMonth,now){
   if(competitors.length){facts.push('в карточке отмечено конкурентов: '+competitors.length);}
   if(daysSince===null||daysSince>45){facts.push(daysSince===null?'нет завершённого визита в CRM':'последний визит '+daysSince+' дн. назад');}
   if(products.length===0){facts.push('в матрице не отмечены товары IDEAL FLOOR');}
-  eligible.push({d,change,recent,previous,severity,facts,yearChange});
+  eligible.push({d,change,recent,previous,severity,facts,yearChange,rc,pc});
  }
  eligible.sort((a,b)=>a.change-b.change);
  growth.sort((a,b)=>b.change-a.change);
@@ -84,6 +84,7 @@ function salesAnalysisReport(dealers,sales,requestedMonth,now){
   'АНАЛИТИКА ПРОДАЖ IDEAL FLOOR · период до '+anchor,
   'Сравнение: последние 3 закрытых месяца ('+recentKeys[0]+'—'+recentKeys[2]+') и предыдущие 3 ('+previousKeys[0]+'—'+previousKeys[2]+').',
   'Дилеров в сети: '+active.length+' · достаточно истории для сравнения: '+(active.length-insufficient)+' · пока недостаточно истории: '+insufficient+'.',
+  'Отсутствующая строка продаж трактуется как 0, как в сводке. Сравнения с менее чем 3/3 записей в любом периоде предварительные: проверьте, что факт внесён полностью.',
   'Общий объём по дилерам с достаточной историей за последние 3 месяца: '+amount(totalRecent*3)+' м²; за предыдущие 3: '+amount(totalPrevious*3)+' м²'+(networkChange===null?'':'; динамика '+(networkChange>0?'+':'')+Math.round(networkChange)+'%.'),
   'Падение от 20%: '+eligible.filter(x=>x.change<=-20).length+' · критическое от 40%: '+eligible.filter(x=>x.change<=-40).length+' · рост от 15%: '+growth.length+'.',
   '',
@@ -94,7 +95,7 @@ function salesAnalysisReport(dealers,sales,requestedMonth,now){
   lines.push('\n• '+x.severity+' · '+x.d.name+(x.d.city?' · '+x.d.city:'')+(x.d.responsible?' · менеджер: '+x.d.responsible:''));
   lines.push('  Последние 3 месяца: '+amount(x.recent*3)+' м²; предыдущие 3: '+amount(x.previous*3)+' м²; изменение '+Math.round(x.change)+'%'+(x.yearChange===null?'':'; к тем же месяцам прошлого года '+(x.yearChange>0?'+':'')+Math.round(x.yearChange)+'%')+'.');
   if(x.facts.length)lines.push('  Сигналы CRM: '+x.facts.join('; ')+'.');
-  lines.push('  Сигналы для проверки: '+(x.facts.length?x.facts.join('; '):'дополнительных сведений в CRM нет')+'.');
+  if(x.rc<3||x.pc<3)lines.push('  Предварительно: записи по месяцам '+x.rc+'/3 и '+x.pc+'/3.');
  }
  if(eligible.length>20)lines.push('\nПоказаны первые 20 дилеров с наибольшим снижением.');
  const groups=new Map();

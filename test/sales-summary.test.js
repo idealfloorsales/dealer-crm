@@ -55,3 +55,23 @@ test('summary CSS is screen-only and independent of the other CRM pages',()=>{
     assert.match(html,/href="sales-summary\.css\?v=\{\{VER\}\}" media="screen"/);
     assert.match(fs.readFileSync('public/sales-summary.css','utf8'),/\.sales-page #summary-list \.summary-deviation-cell/);
 });
+
+test('radar exposes all risk cards and growing dealers, explains sparse months and excludes zero comparison base',()=>{
+ const start=sales.indexOf('    function salesMonthOffset('),end=sales.indexOf('    async function init()',start);
+ const ctx=vm.createContext({salesIntelligenceKpis:{},salesIntelligenceRegions:{},salesIntelligenceList:{},
+  escapeHtml:v=>String(v).replace(/&/g,'&amp;').replace(/</g,'&lt;'),Date:class extends Date{constructor(...args){super(...(args.length?args:['2026-12-02T06:00:00Z']));}static now(){return +new Date('2026-12-02T06:00:00Z')}},
+  allDealers:[...Array.from({length:23},(_,i)=>({id:'d'+i,name:'Риск '+i,status:'active',visits:[]})),{id:'zero',name:'Нулевая база'},{id:'missing',name:'Нет истории'},{id:'growth',name:'Рост'}]});
+ vm.runInContext(sales.slice(start,end),ctx);
+ const months=['2026-06','2026-07','2026-08','2026-09','2026-10','2026-11'];
+ const rows=[];
+ for(let i=0;i<23;i++)for(const [j,m] of months.entries())if(i!==0||j!==3)rows.push({dealerId:'d'+i,month:m,fact:j<3?100:40});
+ for(const [j,m] of months.entries()){rows.push({dealerId:'zero',month:m,fact:0});rows.push({dealerId:'growth',month:m,fact:j<3?100:150});}
+ ctx.renderSalesIntelligence(rows);
+ const html=ctx.salesIntelligenceList.innerHTML;
+ assert.match(html,/Остальные дилеры с сигналом · ещё 3/);
+ assert.match(html,/Риск 22/);assert.match(html,/Предварительно/);
+ assert.match(html,/Недостаточно истории для сравнения: 2 дилеров/);
+ assert.match(html,/Нулевая база сравнения/);assert.match(html,/Нет истории/);
+ assert.match(ctx.salesIntelligenceKpis.innerHTML,/Рост от 15%<\/span><strong>1<\/strong>/);
+ assert.match(html,/Отсутствие строки продаж трактуется как 0/);
+});
