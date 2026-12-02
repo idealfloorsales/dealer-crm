@@ -108,9 +108,14 @@ function parsePage(result) {
 
 // Archive each page before moving its cursor. Nested Business Discovery returns
 // an after cursor without a next URL. Neither a short nor an empty page proves EOF.
-async function scanPeriod({username,month,saved,now,read,archive,checkpoint,onHead,pageBudget=PAGES_PER_PASS}) {
+async function scanPeriod({username,month,saved,now,read,archive,checkpoint,onHead,onPreviewError,pageBudget=PAGES_PER_PASS}) {
     let state=saved?.pending && saved.startedAt ? {...saved} :
         {startedAt:now,after:'',ranged:true,pending:true,skipped:0,checkedAt:saved?.checkedAt || null};
+    // If no page cursor has been saved, a retry can safely refresh the cutoff.
+    // A partially traversed period retains its original cutoff and cursor.
+    if(state.pending&&!state.after&&!state.skipped&&+new Date(state.startedAt)<+now&&localMonth(now)===month){
+        state={...state,startedAt:now};
+    }
     const start=+monthStart(offsetMonth(month,-1));
     const end=Math.min(+new Date(state.startedAt),+monthStart(offsetMonth(month,1))-1);
     await checkpoint(state);
@@ -134,7 +139,7 @@ async function scanPeriod({username,month,saved,now,read,archive,checkpoint,onHe
         pages++;
         const inPeriod=page.posts.filter(p=>+p.timestamp>=start && +p.timestamp<=end);
         await archive(inPeriod);
-        if (!state.after && onHead) await onHead(page,state);
+        const head=!state.after ? state : null;
         const repeated=page.after && (page.after===state.after || seen.has(page.after));
         if (repeated) {
             state={...state,after:'',pending:true};
@@ -145,10 +150,35 @@ async function scanPeriod({username,month,saved,now,read,archive,checkpoint,onHe
         const skipped=(state.skipped || 0)+page.skipped;
         state={...state,after:page.after,pending:!finished,skipped,
             checkedAt:finished ? (skipped ? null : state.startedAt) : state.checkedAt};
-        await checkpoint(state);
+        // Publication coverage is independent of the optional dealer preview.
+        // Persist the successfully archived page before attempting the preview.
+        await checkpoint(state,{pageSaved:true});
+        if(head&&onHead)try {await onHead(page,head);}catch(error){if(onPreviewError)onPreviewError(error);}
         if (finished) break;
         seen.add(page.after);
     }
     return state;
 }
-module.exports={brandInCaption,cdnUrl,mediaInputs,fieldsFor,mediaReader,parsePage,scanPeriod,localMonth,monthStart,offsetMonth,PREVIEW_SIZE};
+function retryInfo(error,previousAttempts=0){
+    const code=Number.isInteger(error?.metaCode)?error.metaCode:null;
+    const status=Number.isInteger(error?.status)?error.status:null;
+    const attempts=Math.min(20,Math.max(0,Number(previousAttempts)||0)+1);
+    let issue='retry',reason='temporary',delayMs=[2,5,15,30,60][Math.min(attempts-1,4)]*60000;
+    if(code===190||error?.reauthorize){issue='auth';reason='authorization';delayMs=3600000;}
+    else if([4,17,32,613,80002].includes(code)||status===429){
+        issue='rate';reason='rate_limit';delayMs=Math.min(86400000,Math.max(3600000,error.retryDelayMs||0));
+    }else if([10,100,200].includes(code)||status===422){issue='profile';reason='profile_or_permission';delayMs=6*3600000;}
+    else if(error?.name==='AbortError'||error?.name==='TimeoutError'){reason='timeout';}
+    else if(error?.reason==='invalid_json'||error?.reason==='empty_response'){reason=error.reason;}
+    else if(status>=500){reason='upstream';}
+    else if(code){reason='meta_error';}
+    return {issue,reason,attempts,code,status,delayMs};
+}
+function mergePreview(previous,fresh,limit=PREVIEW_SIZE){
+    const byId=new Map();
+    for(const post of [...(previous||[]),...(fresh||[])]){
+        if(post?.id&&Number.isFinite(+new Date(post.timestamp)))byId.set(String(post.id),post);
+    }
+    return [...byId.values()].sort((a,b)=>+new Date(b.timestamp)-+new Date(a.timestamp)).slice(0,limit);
+}
+module.exports={brandInCaption,cdnUrl,mediaInputs,fieldsFor,mediaReader,parsePage,scanPeriod,localMonth,monthStart,offsetMonth,PREVIEW_SIZE,retryInfo,mergePreview};

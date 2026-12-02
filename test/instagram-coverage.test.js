@@ -39,3 +39,13 @@ test('coverage audit separates post/Reel/story retrieval and recognition and ded
     assert.equal(result.byType.story.received,2);assert.equal(result.byType.story.queued,1);
     assert.equal(result.byType.story.unavailable,1);assert.equal(result.visualMatched,1);assert.equal(result.textMatched,1);
 });
+
+test('coverage exposes safe retry diagnostics without confusing a retry with a completed page',()=>{
+ const now=new Date('2026-12-02T06:00:00Z'),retryAt=new Date(+now+120000);
+ const scans=new Map([['shop/2026-12',{pending:true,issue:'retry',errorReason:'timeout',errorCode:110,errorStatus:400,retryAt,attempts:2}]]);
+ const coverage=periodCoverage(['shop'],'2026-12',scans,now);
+ assert.equal(coverage.checked,0);assert.equal(coverage.pending,1);assert.equal(coverage.accounts[0].errorReason,'timeout');
+ assert.equal(coverage.accounts[0].retryAt,retryAt);assert.equal(coverage.accounts[0].attempts,2);
+ const {audit}=require('../public/instagram-accounts');
+ assert.equal(audit([{usernames:['shop'],coverage,posts:[]}],'2026-12').feedRetry,1);
+});

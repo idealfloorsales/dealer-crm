@@ -324,6 +324,13 @@ document.addEventListener('DOMContentLoaded', () => {
         label.textContent='Получено за месяц · '+count(s.posts.length,'posts')+' · '+info;
         if (s.queued) label.textContent+=' · В очереди на распознавание: '+s.queued;
         wrap.append(label);
+        for(const account of c.accounts||[]){
+            if(!account.pending||!account.issue)continue;
+            const reasons={timeout:'Meta не ответила вовремя',invalid_json:'Некорректный ответ Meta',empty_response:'Пустой ответ Meta',upstream:'Временная ошибка Meta',meta_error:'Ошибка запроса Meta',profile_or_permission:'Профиль / права доступа',authorization:'Требуется повторное подключение',rate_limit:'Лимит запросов Meta',temporary:'Временный сбой'};
+            const reason=reasons[account.errorReason]||({retry:'Ожидает повторной попытки',profile:'Профиль недоступен',auth:'Требуется повторное подключение',rate:'Лимит запросов Meta'})[account.issue]||'Проверка отложена';
+            const extra=[account.errorCode?'код Meta '+account.errorCode:'',account.errorStatus?'HTTP '+account.errorStatus:'',account.retryAt?'повтор не ранее '+checkedDate.format(new Date(account.retryAt)):''].filter(Boolean).join(' · ');
+            wrap.append(elem('small','@'+account.username+' · '+reason+(extra?' · '+extra:'')));
+        }
         if ((data.connection && !data.connection.connected) || !c.total || el('month').value>monthFormat.format(new Date())) return wrap;
         const button=elem('button',c.pending ? 'Обновить результат' : 'Перепроверить месяц','ig-check');
         button.type='button';
@@ -489,6 +496,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const report=InstagramAccounts.audit(rows,data.month,data.stories);
         el('audit-accounts').textContent='Instagram указан у '+report.linked+' из '+report.dealers+' дилеров · '+report.accounts+' страниц. '+
             'Лента за месяц проверена у '+report.feedChecked+' из '+report.accounts+' страниц. '+
+            'Ожидают проверки '+report.feedPending+'; временные сбои '+(report.feedRetry||0)+', профиль / доступ '+report.feedUnavailable+', лимит Meta '+report.feedRateLimited+', авторизация '+(report.feedAuth||0)+'. '+
             (data.stories?.configured ? 'Сторис: подтверждена проверка '+report.storiesVerified+' из '+report.accounts+' страниц; частично или недоступно '+report.storiesUnavailable+'.' : 'Сбор сторис не подключён.');
         el('audit-rows').replaceChildren(...Object.entries(report.byType).map(([type,values])=>{
             const tr=elem('tr');

@@ -101,3 +101,38 @@ test('long captions, official account spellings and unambiguous dealer SKU varia
     const ambiguous=productDirectory([{sku:'ABC-123'},{sku:'AB-C123'}]);
     assert.deepEqual(classify([item(8,'ABC123')],ambiguous,[])[0].skus,[]);
 });
+
+test('optional preview failure cannot invalidate a durably archived page or force a second fetch',async()=>{
+    const {params,history,states}=fixture(async()=>page([item(1)]));
+    let calls=0;
+    const final=await scanPeriod({...params,onHead:async()=>{assert.equal(states.at(-1).pending,false);throw Error('preview');},onPreviewError:()=>calls++});
+    assert.equal(calls,1);assert.equal(final.pending,false);assert.equal(history.size,1);assert.deepEqual(final.checkedAt,now);
+});
+test('unstarted stale scans renew their cutoff; a saved continuation retains it',async()=>{
+    const {params,states,history}=fixture(async()=>page([item(1,'',now.toISOString())]));
+    const old=new Date(+now-86400000);
+    await scanPeriod({...params,saved:{pending:true,after:'',skipped:0,ranged:true,startedAt:old}});
+    assert.deepEqual(states.at(-1).checkedAt,now);assert.equal(history.size,1);
+    const a=fixture(async()=>page([item(2,'',now.toISOString())]));
+    await scanPeriod({...a.params,saved:{pending:true,after:'A',skipped:0,ranged:true,startedAt:old}});
+    assert.deepEqual(a.states.at(-1).checkedAt,old);assert.equal(a.history.size,0);
+});
+test('retry policy separates transient failure, profile permission and provider limits without raw upstream text',()=>{
+    const {retryInfo}=require('../server/instagram-feed');
+    const timeout=retryInfo(Object.assign(Error('secret'),{name:'AbortError'}),0);
+    assert.equal(timeout.reason,'timeout');assert.equal(timeout.delayMs,120000);
+    assert.equal(retryInfo(Error('secret'),5).delayMs,3600000);
+    assert.equal(retryInfo({metaCode:100}).delayMs,21600000);
+    assert.equal(retryInfo({metaCode:4,retryDelayMs:7200000}).delayMs,7200000);
+    assert.equal(retryInfo({status:429}).issue,'rate');
+    assert.equal(retryInfo({metaCode:190}).issue,'auth');
+    assert.equal(retryInfo({metaCode:110,status:400}).reason,'meta_error');
+    assert.ok(!JSON.stringify(timeout).includes('secret'));
+});
+test('preview reuses latest known posts rather than re-reading Graph or erasing a quiet profile',()=>{
+    const {mergePreview}=require('../server/instagram-feed');
+    const older=[item(1,'old','2026-10-15T00:00:00Z'),item(2,'old')],fresh=[item(2,'new'),item(3,'new','2026-11-26T00:00:00Z')];
+    const result=mergePreview(older,fresh,2);
+    assert.deepEqual(result.map(p=>p.id),['3','2']);assert.equal(result[1].caption,'new');
+    assert.equal(mergePreview(older,[]).length,2);
+});
