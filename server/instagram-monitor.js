@@ -523,7 +523,7 @@ function installInstagramMonitor(options) {
                 }
                 const {profile}=head;
                 const posts=head.posts.sort((a,b)=>b.timestamp-a.timestamp).slice(0,PREVIEW_SIZE);
-                if (head!==batch) await reports.archive(username,posts.map(({visualInput,...post})=>post));
+                if (head!==batch) await reports.archive(username,posts);
                 await Snapshot.updateOne({username},{
                     $set:{dealerId:String(dealer._id),followersCount:profile.followers_count ?? null,
                         mediaCount:profile.media_count ?? null,checkedMediaCount:posts.length,

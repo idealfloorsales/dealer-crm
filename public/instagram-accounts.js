@@ -39,11 +39,11 @@
             if(['received','no_active_stories'].includes(account.status))storyVerified.add(account.username);else storyUnavailable.add(account.username);
         }
         const byType={post:{received:0,matched:0,queued:0,unavailable:0},reel:{received:0,matched:0,queued:0,unavailable:0},story:{received:0,matched:0,queued:0,unavailable:0}};
-        let visualMatched=0,textMatched=0,noMatch=0;
+        let visualMatched=0,textMatched=0,manualMatched=0,noMatch=0;
         for(const post of posts.values()) {
             const type=post.kind==='story' ? 'story' : /\/reels?\//i.test(post.url || '') ? 'reel' : 'post';
             const count=byType[type];count.received++;
-            if(post.ideal) {count.matched++;if(post.visual?.status==='matched') visualMatched++;else textMatched++;}
+            if(post.ideal) {count.matched++;if(post.manualConfirmed) manualMatched++;else if(post.visual?.status==='matched') visualMatched++;else textMatched++;}
             else if(!post.visual || post.visual.status==='queued') count.queued++;
             else if(['partial','unavailable'].includes(post.visual.status)) count.unavailable++;
             else if(post.visual.status==='no_match') noMatch++;
@@ -53,7 +53,7 @@
             feedPending:scanned.filter(a=>a.pending).length,feedRateLimited:scanned.filter(a=>a.issue==='rate').length,
             feedUnavailable:scanned.filter(a=>a.issue==='profile').length,storiesTouched:storyAccounts.size,storiesVerified:storyVerified.size,storiesUnavailable:storyUnavailable.size,
             received:posts.size,matched:[...posts.values()].filter(p=>p.ideal).length,credits:credits([...posts.values()]),
-            visualMatched,textMatched,noMatch,byType};
+            visualMatched,textMatched,manualMatched,noMatch,byType};
     }
 
     function visualLabel(v) {

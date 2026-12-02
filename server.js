@@ -425,7 +425,8 @@ function auditRouteMeta(req) {
     const path = req.path || '';
     let module = 'system';
     let entityType = 'record';
-    if (path.includes('/instagram-monitor')) { module='dealers'; entityType='dealer'; }
+    if (path === '/api/instagram/report/review') { module='dealers'; entityType='instagram_post'; }
+    else if (path.includes('/instagram-monitor')) { module='dealers'; entityType='dealer'; }
     else if (path.startsWith('/api/admin/users')) { module='users'; entityType='user'; }
     else if (path.startsWith('/api/dealers') && path.includes('/products')) { module='matrix'; entityType='dealer'; }
     else if (path.startsWith('/api/dealers') && path.includes('/visits')) { module='visits'; entityType='dealer'; }
@@ -502,6 +503,7 @@ function auditEntityLabel(before, after, requestData) {
 
 function auditSummary(req, route, label) {
     const path=req.path || '';
+    if (path === '/api/instagram/report/review') return (req.body?.confirmed===true?'Подтвердил публикацию IDEAL FLOOR':'Снял ручное подтверждение публикации IDEAL FLOOR') + (label?' · @'+label:'');
     if (path.endsWith('/instagram-monitor/sync')) return 'Обновил статистику Instagram дилера' + (label ? ' «'+label+'»' : '');
     const suffix=label ? ' «'+label+'»' : '';
     if (path === '/api/dealers' && req.method === 'POST' && req.body && req.body._cloneSourceId) {

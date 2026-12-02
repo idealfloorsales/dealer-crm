@@ -104,7 +104,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (el('competitor').value && !s.brands.has(el('competitor').value)) return false;
         switch (el('focus').value) {
             case 'silent': return s.known && s.silent.length>0;
-            case 'near': return s.known && s.credits===7;
+            case 'near': return s.credits===7;
             case 'rising': {
                 const current=s.posts.filter(p=>p.kind!=='story'),earlier=s.earlier.filter(p=>p.kind!=='story');
                 return s.feedKnown && s.previousKnown && earlier.length && current.length &&
@@ -139,7 +139,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const metrics = elem('span',null,'ig-metrics');
         const pending = data.connection && !data.connection.connected ? 'Требуется доступ Meta' : !row.username ? 'Нет профиля' : row.coverage?.pending ? 'Проверяется месяц' :
             !s.feedKnown ? 'История за месяц неполная' : data.stories?.configured ? 'История сторис неполная' : s.queued ? 'Проверяются фото и видео' : 'Часть медиа не проверена';
-        metrics.append(metric('IDEAL FLOOR',s.known || s.own.length ? s.own.length : null,words.posts[plurals.select(s.own.length)],
+        metrics.append(metric('IDEAL FLOOR',s.known || s.own.length ? s.own.length : null,'материалов',
             s.known ? (s.own.length ? 'Последний · '+date(s.own[0].day) : '') : pending,'ig-own'));
         if (data.canMatrix) metrics.append(metric('Наши декоры',s.known || s.productPosts.size ? s.productPosts.size : null,'в постах',s.samples.length+' на витрине','ig-products'));
         if (data.canCompetitors) {
@@ -149,7 +149,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         const progress = elem('span',null,'ig-progress');
         const credit = elem('strong',s.known || s.credits ? s.credits : '—');
-        credit.append(elem('small',' / 8'));
+        credit.append(elem('small',' / 8 дней'));
         progress.title = 'Зачёты за месяц. У каждой страницы дилера засчитывается одна публикация IDEAL FLOOR за день.';
         progress.append(elem('small','Зачёты','ig-sr'),credit);
         if (s.known || s.credits) {
@@ -164,7 +164,7 @@ document.addEventListener('DOMContentLoaded', () => {
         return node;
     }
 
-    function source(post,detail) {
+    function source(post,detail,review=false) {
         const line = elem('div',null,'ig-entry');
         const time = elem('time',date(post.day));
         time.dateTime = post.day;
@@ -176,8 +176,30 @@ document.addEventListener('DOMContentLoaded', () => {
             link.append(' ',icon('box-arrow-up-right'));
         }
         line.append(time,link);
-        const proof=post.visual?.status==='matched' ? InstagramAccounts.visualLabel(post.visual) : '';
+        const proof=post.manualConfirmed?'Подтверждено вручную':post.visual?.status==='matched' ? InstagramAccounts.visualLabel(post.visual) : '';
         if (detail || proof) line.append(elem('small',[proof,detail].filter(Boolean).join(' · ')));
+        if(review&&data.canReview&&(!post.ideal||post.manualConfirmed)){
+            const action=elem('button',post.manualConfirmed?'Снять подтверждение':'Подтвердить IDEAL FLOOR','ig-check ig-review-action');
+            action.type='button';
+            const status=elem('small','','ig-review-feedback');status.setAttribute('role','status');
+            action.onclick=async()=>{
+                const confirmed=!post.manualConfirmed,month=data.month;
+                const reason=window.prompt(confirmed?'Почему эта публикация относится к IDEAL FLOOR?':'Причина снятия ручного подтверждения:', '');
+                if(reason===null)return;
+                if(reason.trim().length<3||reason.trim().length>300){status.textContent='Введите причину (3–300 символов).';return;}
+                action.disabled=true;status.textContent='Сохранение…';
+                try{
+                    const response=await fetch('/api/instagram/report/review',{method:'PUT',headers:{'Content-Type':'application/json'},
+                        body:JSON.stringify({username:post.username,id:String(post.id),confirmed,reason:reason.trim()})});
+                    const payload=await response.json().catch(()=>null);
+                    if(!response.ok||!payload?.ok)throw Error(payload?.error||'Не удалось сохранить решение.');
+                    status.textContent='Сохранено.';
+                    if(el('month').value===month)await load(true);
+                }catch(error){status.textContent=error.message||'Не удалось сохранить решение.';}
+                finally{action.disabled=false;}
+            };
+            line.append(action,status);
+        }
         return line;
     }
     function disclosure(title,total,children,cls='ig-disclosure') {
@@ -297,6 +319,18 @@ document.addEventListener('DOMContentLoaded', () => {
     function cardBody(row,s) {
         const body=elem('div',null,'ig-row-body');
         if (row.coverage?.total) body.append(scanInfo(row,s));
+        const types={post:0,reel:0,story:0};
+        for(const p of s.own)types[p.kind==='story'?'story':/\\/reels?\\//i.test(p.url||'')?'reel':'post']++;
+        const counts=elem('div',null,'ig-dealer-counts');
+        for(const [label,n] of [['Посты',types.post],['Reels',types.reel],['Сторис',types.story],['Зачётные дни',s.credits]]){
+            const item=elem('span');item.append(elem('small',label),elem('strong',n));counts.append(item);
+        }
+        body.append(counts);
+        if(s.posts.length&&!el('decor').value&&!el('collection').value){
+            const all=s.posts.map(p=>source(p,p.ideal?(p.manualConfirmed?'':'IDEAL FLOOR'):
+                p.visual?.status==='no_match'?'Совпадений не найдено':InstagramAccounts.visualLabel(p.visual),true));
+            body.append(disclosure('Все полученные материалы за месяц',all.length,all,'ig-disclosure ig-all-posts'));
+        }
         const panels=elem('div',null,'ig-detail-grid');
         if (data.canMatrix) panels.append(productsPanel(s));
         if (data.canCompetitors) panels.append(rivalsPanel(s));
@@ -387,7 +421,7 @@ document.addEventListener('DOMContentLoaded', () => {
             for(const value of [{post:'Посты',reel:'Reels',story:'Сторис'}[type],values.received,values.matched,values.queued,values.unavailable]) tr.append(elem('td',value));
             return tr;
         }));
-        el('audit-media').textContent='Совпадения по тексту и артикулам · '+report.textMatched+'. По изображениям и кадрам · '+report.visualMatched+'. '+
+        el('audit-media').textContent='Совпадения по тексту и артикулам · '+report.textMatched+'. По изображениям и кадрам · '+report.visualMatched+'. Ручные подтверждения · '+report.manualMatched+'. '+
             'На проверенных фото и выбранных кадрах совпадений не найдено · '+report.noMatch+'.';
     }
     function renderStories(rows) {
@@ -532,12 +566,12 @@ document.addEventListener('DOMContentLoaded', () => {
         silent.hidden=!data.canMatrix;
         el('focus').querySelector('[value="rising"]').hidden=!data.canCompetitors;
         if (el('focus').selectedOptions[0]?.hidden) el('focus').value='';
-        const columns=['Дилер','IDEAL FLOOR'];
+        const columns=['Дилер','IDEAL FLOOR · материалы'];
         if (data.canMatrix) columns.push('Наши декоры');
         if (data.canCompetitors) columns.push('Конкуренты');
         panel.style.setProperty('--ig-metrics',String(columns.length-1));
         const head=panel.querySelector('.ig-column-head');
-        head.replaceChildren(...[...columns,'Зачёты',''].map(t=>elem('span',t)));
+        head.replaceChildren(...[...columns,'Зачётные дни',''].map(t=>elem('span',t)));
         head.hidden=false;
     }
     function scheduleRefresh() {
