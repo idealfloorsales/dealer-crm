@@ -1149,6 +1149,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (dealerRouteClear) dealerRouteClear.onclick = clearDealerRouteSelection;
         if (dealerRouteClearModal) dealerRouteClearModal.onclick = clearDealerRouteSelection;
         if (dealerRouteOpen) dealerRouteOpen.onclick = openDealerRouteIn2Gis;
+        bindDealerRouteTools();
 
         if (dealerQuickFilters) {
             dealerQuickFilters.onclick = (e) => {
@@ -2917,8 +2918,98 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
 
+    let dealerRouteToolsBound = false;
+    let dealerRouteRevision = 0;
+    let dealerRouteUndoIds = null;
+    let dealerRouteSortPending = false;
     function persistDealerRoute() {
-        localStorage.setItem('dealer_route_v1', JSON.stringify(dealerRouteIds));
+        try { localStorage.setItem('dealer_route_v1', JSON.stringify(dealerRouteIds)); }
+        catch { window.showToast?.('Не удалось сохранить маршрут на устройстве. Проверьте доступ к хранилищу браузера.', 'error'); }
+    }
+    function changeDealerRoute() {
+        dealerRouteRevision++;
+        dealerRouteSortPending = false;
+        dealerRouteUndoIds = null;
+        const status = document.getElementById('dealer-route-status');
+        if (status) status.textContent = '';
+    }
+    function bindDealerRouteTools() {
+        if (dealerRouteToolsBound) return;
+        dealerRouteToolsBound = true;
+        dealerRouteList?.addEventListener('click', event => {
+            const button = event.target.closest('[data-route-action]');
+            if (!button || button.disabled) return;
+            const id = button.closest('[data-route-id]')?.dataset.routeId;
+            if (!id) return;
+            const action = button.dataset.routeAction;
+            if (action === 'remove') window.removeDealerFromRoute(id);
+            else window.moveDealerRoute(id, action === 'up' ? -1 : 1);
+            const row = Array.from(dealerRouteList.querySelectorAll('[data-route-id]')).find(el => el.dataset.routeId === id);
+            (row?.querySelector(`[data-route-action="${action}"]:not(:disabled)`) || row?.querySelector('button:not(:disabled)') || document.getElementById('dealer-route-sort'))?.focus();
+        });
+        document.getElementById('dealer-route-sort')?.addEventListener('click', sortDealerRoute);
+        document.getElementById('dealer-route-undo')?.addEventListener('click', () => {
+            if (!dealerRouteUndoIds) return;
+            const ids = dealerRouteUndoIds;
+            changeDealerRoute(); dealerRouteIds = ids;
+            persistDealerRoute(); refreshRouteSelectionUI(); renderDealerRouteModal();
+        });
+        dealerRouteModalEl?.addEventListener('hide.bs.modal', () => {
+            dealerRouteRevision++; dealerRouteSortPending = false;
+        });
+    }
+    async function sortDealerRoute() {
+        const selected = selectedRouteDealers();
+        if (dealerRouteSortPending || !selected.some(hasRoutePoint)) return;
+        const start = document.getElementById('dealer-route-start')?.value;
+        const revision = ++dealerRouteRevision;
+        dealerRouteSortPending = true;
+        const status = document.getElementById('dealer-route-status');
+        if (status) status.textContent = start === '@location' ? 'Определяем ваше местоположение…' : '';
+        renderDealerRouteTools(selected);
+        try {
+            let origin;
+            if (start === '@location') {
+                if (!navigator.geolocation) throw new Error('Геолокация недоступна. Выберите дилера как старт.');
+                origin = await new Promise((resolve, reject) => navigator.geolocation.getCurrentPosition(
+                    p => resolve({ latitude: p.coords.latitude, longitude: p.coords.longitude }),
+                    e => reject(new Error(e.code === 1 ? 'Доступ к местоположению запрещён. Выберите дилера как старт.' : 'Не удалось определить местоположение. Выберите дилера или повторите.')),
+                    { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 }
+                ));
+                if (!DealerRouteCore.point(origin)) throw new Error('Местоположение не определено. Выберите дилера как старт.');
+            }
+            if (revision !== dealerRouteRevision) return;
+            dealerRouteUndoIds = dealerRouteIds.slice();
+            dealerRouteIds = DealerRouteCore.order(selected, { startId: start, origin }).map(d => String(d.id));
+            persistDealerRoute(); refreshRouteSelectionUI(); renderDealerRouteModal();
+            if (status) status.textContent = 'Порядок обновлён по близости.';
+        } catch (error) {
+            if (revision === dealerRouteRevision && status) status.textContent = error.message;
+        } finally {
+            if (revision === dealerRouteRevision) {
+                dealerRouteSortPending = false;
+                renderDealerRouteTools(selectedRouteDealers());
+            }
+        }
+    }
+    function renderDealerRouteTools(selected) {
+        const start = document.getElementById('dealer-route-start');
+        const valid = selected.filter(hasRoutePoint);
+        if (start) {
+            const value = start.value;
+            start.replaceChildren();
+            const add = (value, name) => { const option = document.createElement('option'); option.value = value; option.textContent = name; start.append(option); };
+            if (valid.length) {
+                valid.forEach(d => add(String(d.id), d.name || 'Дилер'));
+                add('@location', 'Моё местоположение');
+                if (Array.from(start.options).some(o => o.value === value)) start.value = value;
+            } else add('', 'Нет точек с координатами');
+            start.disabled = !valid.length || dealerRouteSortPending;
+        }
+        const sort = document.getElementById('dealer-route-sort');
+        if (sort) { sort.disabled = !valid.length || dealerRouteSortPending; sort.textContent = dealerRouteSortPending ? 'Подождите…' : 'По близости'; }
+        const undo = document.getElementById('dealer-route-undo');
+        if (undo) { undo.hidden = !dealerRouteUndoIds; undo.disabled = dealerRouteSortPending; }
     }
 
     function cleanDealerRoute() {
@@ -2926,6 +3017,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const validIds = new Set(allDealers.filter(isWorkingDealer).map(d => String(d.id)));
         const cleaned = dealerRouteIds.filter((id, index, arr) => validIds.has(String(id)) && arr.indexOf(id) === index);
         if (cleaned.length !== dealerRouteIds.length) {
+            changeDealerRoute();
             dealerRouteIds = cleaned;
             persistDealerRoute();
         }
@@ -2969,6 +3061,7 @@ document.addEventListener('DOMContentLoaded', () => {
     window.toggleDealerRoute = function(id) {
         const key = String(id);
         const index = dealerRouteIds.indexOf(key);
+        changeDealerRoute();
         if (index >= 0) dealerRouteIds.splice(index, 1);
         else dealerRouteIds.push(key);
         persistDealerRoute();
@@ -2981,6 +3074,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const index = dealerRouteIds.indexOf(key);
         const next = index + Number(direction);
         if (index < 0 || next < 0 || next >= dealerRouteIds.length) return;
+        changeDealerRoute();
         [dealerRouteIds[index], dealerRouteIds[next]] = [dealerRouteIds[next], dealerRouteIds[index]];
         persistDealerRoute();
         renderDealerRouteModal();
@@ -2988,6 +3082,7 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     window.removeDealerFromRoute = function(id) {
+        changeDealerRoute();
         dealerRouteIds = dealerRouteIds.filter(x => String(x) !== String(id));
         persistDealerRoute();
         renderDealerRouteModal();
@@ -2995,6 +3090,7 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     function clearDealerRouteSelection() {
+        changeDealerRoute();
         dealerRouteIds = [];
         persistDealerRoute();
         renderDealerRouteModal();
@@ -3002,14 +3098,18 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function hasRoutePoint(d) {
-        if(d?.latitude==null||d?.longitude==null||String(d.latitude).trim()===''||String(d.longitude).trim()==='')return false;
-        const lat=Number(d.latitude),lng=Number(d.longitude);
-        return Number.isFinite(lat)&&Number.isFinite(lng)&&lat!==0&&lng!==0&&Math.abs(lat)<=90&&Math.abs(lng)<=180;
+        return Boolean(DealerRouteCore.point(d));
     }
 
     function renderDealerRouteModal() {
         if (!dealerRouteList) return;
         const selected = selectedRouteDealers();
+        renderDealerRouteTools(selected);
+        const coordsCount = selected.filter(hasRoutePoint).length;
+        if (dealerRouteOpen) {
+            dealerRouteOpen.disabled = coordsCount === 0;
+            dealerRouteOpen.innerHTML = `<i class="bi bi-box-arrow-up-right"></i> Открыть в 2ГИС · ${coordsCount}`;
+        }
 
         if (!selected.length) {
             dealerRouteList.innerHTML = '<div class="dealer-route-empty"><i class="bi bi-signpost-split"></i><strong>Маршрут пуст</strong><span>Отметьте нужных дилеров в списке.</span></div>';
@@ -3020,17 +3120,18 @@ document.addEventListener('DOMContentLoaded', () => {
         dealerRouteList.innerHTML = selected.map((d, index) => {
             const hasCoords = hasRoutePoint(d);
             const meta = [normalizeDisplayValue(d.city), normalizeDisplayValue(d.address)].filter(Boolean).join(' · ') || 'Адрес не указан';
-            return `<div class="dealer-route-row">
+            return `<div class="dealer-route-row" data-route-id="${String(d.id).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}">
                 <span class="dealer-route-order">${index + 1}</span>
                 <span class="dealer-route-row-main">
                     <strong>${safeText(d.name)}</strong>
                     <small>${safeText(meta)}</small>
+                    ${hasCoords ? '' : '<small class="dealer-route-missing-label">Нет координат — вне навигации</small>'}
                 </span>
                 <span class="dealer-route-coords ${hasCoords ? 'ok' : 'missing'}" title="${hasCoords ? 'Координаты есть' : 'Нет координат'}"><i class="bi bi-${hasCoords ? 'geo-alt-fill' : 'geo-alt'}"></i></span>
                 <span class="dealer-route-row-actions">
-                    <button type="button" onclick="moveDealerRoute('${safeAttr(d.id)}',-1)" ${index === 0 ? 'disabled' : ''} title="Выше"><i class="bi bi-chevron-up"></i></button>
-                    <button type="button" onclick="moveDealerRoute('${safeAttr(d.id)}',1)" ${index === selected.length - 1 ? 'disabled' : ''} title="Ниже"><i class="bi bi-chevron-down"></i></button>
-                    <button type="button" class="remove" onclick="removeDealerFromRoute('${safeAttr(d.id)}')" title="Убрать"><i class="bi bi-x-lg"></i></button>
+                    <button type="button" data-route-action="up" ${index === 0 ? 'disabled' : ''} title="Выше" aria-label="Выше"><i class="bi bi-chevron-up"></i></button>
+                    <button type="button" data-route-action="down" ${index === selected.length - 1 ? 'disabled' : ''} title="Ниже" aria-label="Ниже"><i class="bi bi-chevron-down"></i></button>
+                    <button type="button" class="remove" data-route-action="remove" title="Убрать" aria-label="Убрать"><i class="bi bi-x-lg"></i></button>
                 </span>
             </div>`;
         }).join('');
