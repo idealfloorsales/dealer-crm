@@ -20,7 +20,7 @@ jobs:
         with:
           node-version: '20'
       - name: Workspace regression checks
-        run: node --test test/workspace-navigation.test.js test/sales-summary.test.js test/sales-radar.test.js test/instagram-stories.test.js test/instagram-coverage.test.js test/instagram-report.test.js test/instagram-feed.test.js test/instagram-recognition-review.test.js test/instagram-competitor.test.js test/instagram-gemini.test.js test/auth-sessions.test.js test/frontend-review.test.js test/competitor-analytics.test.js test/data-quality.test.js test/ui-design.test.js test/sales-changes.test.js test/sales-persistence.test.js test/all-pages-audit.test.js
+        run: node --test test/dealer-route.test.js test/workspace-navigation.test.js test/sales-summary.test.js test/sales-radar.test.js test/instagram-stories.test.js test/instagram-coverage.test.js test/instagram-report.test.js test/instagram-feed.test.js test/instagram-recognition-review.test.js test/instagram-competitor.test.js test/instagram-gemini.test.js test/auth-sessions.test.js test/frontend-review.test.js test/competitor-analytics.test.js test/data-quality.test.js test/ui-design.test.js test/sales-changes.test.js test/sales-persistence.test.js test/all-pages-audit.test.js
       - name: Test workbench authorization, task outcomes and real security headers
         run: |
           npm install --prefix "$RUNNER_TEMP/workbench-test" --no-package-lock --no-audit --no-fund --fetch-retries=2 --fetch-timeout=60000 express@4.19.2 helmet@8.1.0

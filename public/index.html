@@ -61,6 +61,7 @@
     <script src="theme-init.js?v={{VER}}"></script>
     <link id="crm-dark-theme-file" rel="stylesheet" href="dark-theme.css?v={{VER}}" media="screen">
     <link rel="stylesheet" href="ui-consistency.css?v={{VER}}">
+    <link rel="stylesheet" href="dealer-route.css?v={{VER}}">
 <link rel="stylesheet" href="workspace-navigation.css?v={{VER}}"><script>if(location.hash==="#instagram")location.replace("/instagram-report.html"+location.search);</script></head>
 <body class="bg-light">
     
@@ -1087,18 +1088,28 @@
         </div>
     </div>
 
-    <div class="modal fade" id="dealer-route-modal" tabindex="-1">
-        <div class="modal-dialog modal-dialog-centered modal-lg">
+    <div class="modal fade" id="dealer-route-modal" tabindex="-1" aria-labelledby="dealer-route-title">
+        <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-lg">
             <div class="modal-content dealer-route-modal">
                 <div class="modal-header border-0 pb-0">
                     <div>
                         <div class="dealer-route-eyebrow">ВЫЕЗД ПО ДИЛЕРАМ</div>
-                        <h5 class="modal-title">Маршрут</h5>
+                        <h5 class="modal-title" id="dealer-route-title">Маршрут</h5>
                         <p>Порядок можно менять. Дилеры без координат останутся в списке, но не попадут в навигацию.</p>
                     </div>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Закрыть маршрут"></button>
                 </div>
                 <div class="modal-body pt-2">
+                    <div class="dealer-route-tools">
+                        <label for="dealer-route-start">Начать от</label>
+                        <div class="dealer-route-sort-controls">
+                            <select id="dealer-route-start" class="form-select" aria-label="Начальная точка маршрута"></select>
+                            <button type="button" id="dealer-route-sort" class="btn btn-outline-dark">По близости</button>
+                        </div>
+                        <small>От старта — к ближайшей следующей точке. Расстояния по прямой; дороги и пробки учитывает 2ГИС.</small>
+                        <button type="button" id="dealer-route-undo" class="btn btn-link" hidden>Вернуть прежний порядок</button>
+                        <div id="dealer-route-status" role="status" aria-live="polite"></div>
+                    </div>
                     <div id="dealer-route-list" class="dealer-route-list"></div>
                 </div>
                 <div class="modal-footer border-0 pt-0 dealer-route-modal-footer">
@@ -1254,6 +1265,7 @@
     <script src="motivation-overview.js?v={{VER}}"></script>
     <script src="address-search.js?v={{VER}}"></script>
     <script src="instagram-accounts.js?v={{VER}}"></script>
+    <script src="dealer-route-core.js?v={{VER}}"></script>
     <script src="script.js?v={{VER}}"></script>
     <script>if ('serviceWorker' in navigator) { navigator.serviceWorker.register('/sw.js').catch(err => console.error(err)); }</script>
 </body>
