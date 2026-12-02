@@ -8,7 +8,13 @@ const path = require('node:path');
 const {VISUAL_REVISION,FRAME_STEP}=require('./instagram-visual');
 const {catalog,mergeEvidence}=require('./instagram-competitor-vision');
 
+let logoCacheDir;
 async function processMedia(input,codes,competitors=[]) {
+    if(competitors.length&&!logoCacheDir){
+        logoCacheDir=await mkdtemp(path.join(os.tmpdir(),'crm-ig-logos-'));
+        process.once('exit',()=>{try{require('node:fs').rmSync(logoCacheDir,{recursive:true,force:true});}catch(_){}});
+    }
+    const logoCacheFile=competitors.length?path.join(logoCacheDir,'templates.bin'):undefined;
     const directory=await mkdtemp(path.join(os.tmpdir(),'crm-ig-'));
     try {
         return await new Promise((resolve,reject)=>{
@@ -31,7 +37,7 @@ async function processMedia(input,codes,competitors=[]) {
                 else if(checkpoint) resolve({status:'continuing',remaining:checkpoint});
                 else reject(Error('Recognition interrupted'));
             });
-            child.send({input,codes,directory,competitors});
+            child.send({input,codes,directory,competitors,logoCacheFile});
         });
     } finally { await rm(directory,{force:true,recursive:true}); }
 }

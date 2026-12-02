@@ -67,7 +67,7 @@ function readPrint(blocks, codes) {
 
 // The media processor lives in a short-lived child so OCR and video decoding
 // release their native/WASM heaps after each post.
-async function inspector(codes,competitors=[]) {
+async function inspector(codes,competitors=[],logoCacheFile) {
     const sharp = require('sharp');
     const {matchesLogo} = require('./instagram-logo');
     const {createWorker,PSM} = require('tesseract.js');
@@ -93,7 +93,7 @@ async function inspector(codes,competitors=[]) {
             if(own&&!multi)return own;
             let rivals=[];
             if(multi&&competitors.length){
-                if(!logoMatcher)logoMatcher=await createLogoMatcher(competitors);
+                if(!logoMatcher)logoMatcher=await createLogoMatcher(competitors,logoCacheFile);
                 rivals=logoMatcher.match(data,info.width,info.height,new Set(foundIds),Boolean(own)||!ownNeeded);
             }
             if(!text)return multi?{own,rivals}:own;
@@ -195,11 +195,11 @@ async function analyzeMulti(input,inspect,directory,get=download,sample=frames,c
     },directory,get,sample,next=>checkpoint({...next,...evidence(),multiRevision:input.multiRevision,skipOwn:input.skipOwn}));
     return {...outcome,...evidence(),...(outcome.remaining?{remaining:{...outcome.remaining,...evidence(),multiRevision:input.multiRevision,skipOwn:input.skipOwn}}:{})};
 }
-if (require.main===module) process.once('message',async ({input,codes,directory,competitors=[]})=>{
+if (require.main===module) process.once('message',async ({input,codes,directory,competitors=[],logoCacheFile})=>{
     let recognizer;
     let result={status:'unavailable'};
     try {
-        recognizer=await inspector(codes,competitors);
+        recognizer=await inspector(codes,competitors,logoCacheFile);
         const scan=competitors.length?analyzeMulti:analyze;
         result=await scan(input,recognizer.inspect,directory,download,frames,remaining=>process.send({type:'checkpoint',remaining}));
     } finally {
