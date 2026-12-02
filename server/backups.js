@@ -4,9 +4,11 @@ const crypto = require('node:crypto');
 const {createArchive, keyOf, seal, unseal} = require('./backup-archive');
 const SCOPE = 'https://www.googleapis.com/auth/drive.file';
 const DAY = 24 * 60 * 60 * 1000;
+const {heavyGate}=require('./heavy-work');
 const errors = {
     BACKUP_KEY_MISSING:'Ключ резервирования ещё не настроен.',
     BACKUP_BUSY:'Копирование уже выполняется. Дождитесь завершения.',
+    BACKUP_VISUAL_WAIT:'Не удалось дождаться окончания текущей проверки видео. Повторите резервирование позже.',
     GOOGLE_NOT_CONNECTED:'Сначала подключите Google Диск.',
     GOOGLE_CLIENT_MISSING:'Не настроен OAuth-клиент Google.',
     GOOGLE_RECONNECT:'Подключите Google Диск заново.',
@@ -20,7 +22,7 @@ const errors = {
 };
 function message(error) { return errors[error?.message] || 'Не удалось завершить копирование. Повторите позже; при повторной ошибке обратитесь к администратору.'; }
 function hash(value) { return crypto.createHash('sha256').update(value).digest('hex'); }
-function registerBackups({app, connection, EJSON, User, AuditLog, requireAdmin, origin, env = process.env, ready}) {
+function registerBackups({app, connection, EJSON, User, AuditLog, requireAdmin, origin, env = process.env, ready, gate=heavyGate}) {
     const config = () => connection.collection('crm_backup_config');
     const key = () => keyOf(env.BACKUP_ENCRYPTION_KEY);
     const client = () => ({id:env.BACKUP_GOOGLE_CLIENT_ID || env.GMAIL_CLIENT_ID, secret:env.BACKUP_GOOGLE_CLIENT_SECRET || env.GMAIL_CLIENT_SECRET});
@@ -55,18 +57,25 @@ function registerBackups({app, connection, EJSON, User, AuditLog, requireAdmin, 
     async function lock() {
         if (!ready()) throw Error('DB_NOT_READY');
         if (running) throw Error('BACKUP_BUSY');
-        key(); running = true;
+        key();
+        const ticket=gate.reserveBackup();
+        if(!ticket)throw Error('BACKUP_BUSY');
+        running = true;
         const owner = crypto.randomUUID();
         try {
             await config().updateOne({_id:'lease'}, {$setOnInsert:{until:new Date(0)}}, {upsert:true});
             const result = await config().updateOne({_id:'lease', until:{$lt:new Date()}}, {$set:{owner, until:new Date(Date.now()+15*60*1000)}});
             if (!result.modifiedCount) throw Error('BACKUP_BUSY');
-            return async () => { running = false; await config().updateOne({_id:'lease',owner}, {$set:{until:new Date(0)},$unset:{owner:''}}).catch(() => {}); };
-        } catch (error) { running = false; throw error; }
+            return {wait:()=>ticket.wait(),release:async()=>{
+                try{await config().updateOne({_id:'lease',owner}, {$set:{until:new Date(0)},$unset:{owner:''}}).catch(()=>{});}
+                finally{ticket.release();running=false;}
+            }};
+        } catch (error) { ticket.release();running = false; throw error; }
     }
     async function runDrive(actor, automatic = false, reservedRelease) {
-        const release = reservedRelease || await lock(); let archive;
+        const reservation = reservedRelease || await lock(); let archive;
         try {
+            await reservation.wait();
             const auth = await token();
             const before = await config().findOne({_id:'drive'});
             if (automatic && (!before?.automatic || (before.lastDriveAt && Date.now()-new Date(before.lastDriveAt).getTime()<DAY))) return;
@@ -92,7 +101,7 @@ function registerBackups({app, connection, EJSON, User, AuditLog, requireAdmin, 
             await config().updateOne({_id:'drive'}, {$set:{lastError:message(error),lastAttemptAt:new Date(),lastRunStatus:'error'}}, {upsert:true}).catch(() => {});
             await audit('drive_backup',actor,false,{error:message(error)});
             throw error;
-        } finally { try { if (archive) await archive.cleanup(); } finally { await release(); } }
+        } finally { try { if (archive) await archive.cleanup(); } finally { await reservation.release(); } }
     }
     app.get('/api/admin/backups/status', requireAdmin, async (req,res) => {
         try {
@@ -101,6 +110,7 @@ function registerBackups({app, connection, EJSON, User, AuditLog, requireAdmin, 
             res.json({configured, googleConfigured:!!(c.id&&c.secret), connected:!!s.refreshTokenSecret, automatic:!!s.automatic, busy:running||!!(lease?.until>new Date()), redirectUri:redirect,
                 lastDriveAt:s.lastDriveAt||null,lastDownloadAt:s.lastDownloadAt||null,lastError:s.lastError||null,lastBytes:s.lastBytes||0,
                 lastAttemptAt:s.lastAttemptAt||null,lastRunStatus:s.lastRunStatus||null,
+                waitingForRecognition:gate.status().backup&&gate.status().visual,
                 folderUrl:s.folderId?'https://drive.google.com/drive/folders/'+s.folderId:null,
                 recoveryKeySaved:!!s.keySavedAt,overdue:!s.lastDriveAt || Date.now()-new Date(s.lastDriveAt).getTime()>36*60*60*1000,
                 schedule:'Проверка раз в 15 минут, копия раз в сутки при работающем сервере. Строгое время на Free не гарантируется.'});
@@ -114,24 +124,25 @@ function registerBackups({app, connection, EJSON, User, AuditLog, requireAdmin, 
         } catch (e) {res.status(503).json({error:message(e)});}
     });
     app.post('/api/admin/backups/download', requireAdmin, async (req,res) => {
-        let release, archive;
+        let reservation, archive;
         try {
             if (!(await config().findOne({_id:'drive'}))?.keySavedAt) return res.status(409).json({error:'Сначала сохраните ключ восстановления.'});
-            release = await lock();
+            reservation = await lock();
+            await reservation.wait();
             archive = await createArchive({db:connection.db,EJSON,key:key(),signal:AbortSignal.timeout(10*60*1000)});
             const name = 'IDEAL-CRM-'+archive.createdAt.replace(/[:.]/g,'-')+'.idealbak';
             await new Promise((resolve,reject) => res.download(archive.file,name,error => error?reject(error):resolve()));
             await config().updateOne({_id:'drive'}, {$set:{lastDownloadAt:new Date()}});
             await audit('download_backup',req.user,true,{counts:archive.counts,bytes:archive.size});
         } catch (error) {if (!res.headersSent) res.status(error.message==='BACKUP_BUSY'?409:503).json({error:message(error)});}
-        finally {if(archive) await archive.cleanup();if(release) await release();}
+        finally {try{if(archive)await archive.cleanup();}finally{if(reservation)await reservation.release();}}
     });
     app.post('/api/admin/backups/drive', requireAdmin, async (req,res) => {
         try {
             if (!(await config().findOne({_id:'drive'}))?.keySavedAt) return res.status(409).json({error:'Сначала сохраните ключ восстановления.'});
-            const release = await lock();
+            const reservation = await lock();
             // The archive can take minutes. Keep its lifetime independent of the HTTP request.
-            void runDrive(req.user,false,release).catch(() => {});
+            void runDrive(req.user,false,reservation).catch(() => {});
             res.status(202).json({ok:true,started:true});
         } catch (error) {res.status(error.message==='BACKUP_BUSY'?409:503).json({error:message(error)});}
     });
