@@ -23,7 +23,7 @@ test('fresh stories and recent feed outrank stale backlog, but older items have 
  assert.equal(normal[0].kind,'story');assert.equal(+normal[0].timestamp.$gte,+now-86400000);
  assert.equal(+normal[1].timestamp.$gte,+now-72*3600000);
  assert.deepEqual(fair[0],{});assert.deepEqual(normal.at(-1),{});
- assert.equal(pollDelay(true,2000),10000);assert.equal(pollDelay(true,40000),30000);assert.equal(pollDelay(false,1),30000);
+ assert.equal(pollDelay(true,2000),5000);assert.equal(pollDelay(true,40000),30000);assert.equal(pollDelay(false,1),30000);
 });
 test('manual confirmation does not duplicate incentive days and removing it preserves automatic matches',()=>{
  const reel={username:'decordoma.01',id:'18046307849837143',timestamp:'2026-11-30T07:43:32Z',caption:'Идеальный ламинат от IDEAL FLOOR',permalink:'https://www.instagram.com/reel/DgW5K5gSPhv/'};

@@ -64,21 +64,28 @@ function buckets(bits,count){
 }
 function candidatePairs(template,scene,bitCount){
     const best=new Map();
+    // Identical bucket order and distances to the original Set-based search.
+    // A stamp array removes tens of thousands of short-lived Sets per frame.
+    const marks=scene.marks||new Uint32Array(scene.points.length);
+    let stamp=scene.stamp||0;
     for(let t=0;t<template.points.length;t++){
-        const candidates=new Set();
+        stamp++;
+        if(stamp>=0xffffffff){marks.fill(0);stamp=1;}
+        let nearest=-1,first=257,second=257;
         for(let slot=0;slot<8;slot++){
             const key=slot*256+((template.bits[t*8+slot]>>>(slot%2?15:0))&255);
-            for(const i of scene.buckets.get(key)||[])candidates.add(i);
-        }
-        let nearest=-1,first=257,second=257;
-        for(const i of candidates){
-            let d=0;
-            for(let j=0;j<8;j++)d+=bitCount(template.bits[t*8+j]^scene.bits[i*8+j]);
-            if(d<first){second=first;first=d;nearest=i;}else if(d<second)second=d;
+            for(const i of scene.buckets.get(key)||[]){
+                if(marks[i]===stamp)continue;
+                marks[i]=stamp;
+                let d=0;
+                for(let j=0;j<8;j++)d+=bitCount(template.bits[t*8+j]^scene.bits[i*8+j]);
+                if(d<first){second=first;first=d;nearest=i;}else if(d<second)second=d;
+            }
         }
         if(nearest<0||first>58||first>=second*.82||(best.get(nearest)?.distance??257)<=first)continue;
         best.set(nearest,{a:template.points[t],b:scene.points[nearest],distance:first});
     }
+    scene.marks=marks;scene.stamp=stamp;
     return [...best.values()].sort((a,b)=>a.distance-b.distance).slice(0,42);
 }
 function shapeSamples(raw,width,height){
@@ -154,6 +161,7 @@ async function createLogoMatcher(records,cacheFile){
     return {supported:new Set(templates.map(t=>t.id)),match(gray,width,height,excluded=new Set(),own=false){
         if(!templates.length)return [];
         const scene=features(gray,width,height,640);
+        if(scene.points.length<4)return [];
         scene.buckets=buckets(scene.bits,scene.points.length);Object.assign(scene,{gray,width,height});
         const found=new Set();
         for(const t of templates){
@@ -172,4 +180,4 @@ function mergeEvidence(...lists){
     }
     return [...found.values()];
 }
-module.exports={catalog,raster,logoGroups,readCompetitorPrint,geometry,createLogoMatcher,mergeEvidence,normalize};
+module.exports={catalog,raster,logoGroups,readCompetitorPrint,geometry,createLogoMatcher,mergeEvidence,normalize,candidatePairs,buckets};

@@ -646,3 +646,232 @@ body:has(.modal.show,.offcanvas.show,.crm-mobile-sheet-backdrop.open) #crm-scrol
    bottom:12px!important;max-height:70dvh!important;
  }
 }
+
+
+/* Read-only quality center, same design system as employee management. */
+.quality-shell[hidden],.quality-launch[hidden]{display:none!important}
+.quality-shell{display:grid;gap:12px;margin:0 0 18px;scroll-margin-top:90px;color:var(--if-ink)}
+.quality-head,.quality-group,.quality-metric,.quality-status{background:var(--if-card);border:1px solid var(--if-line);border-radius:14px;padding:14px}
+.quality-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.quality-head h2{margin:0 0 5px;font-size:1.03rem;font-weight:800}
+.quality-head p,.quality-status{font-size:.75rem;color:var(--if-muted);margin:0;line-height:1.55}
+.quality-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}
+.quality-metric{display:grid;gap:6px;min-width:0}
+.quality-metric small,.quality-metric span,.quality-group small,.quality-item small{display:block;color:var(--if-muted);font-size:.69rem;line-height:1.55;font-weight:500;overflow-wrap:anywhere}
+.quality-metric strong{font-size:1.55rem;font-weight:800;font-variant-numeric:tabular-nums}
+.quality-groups{display:grid;gap:8px}
+.quality-group summary{display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;list-style:none;font-size:.83rem}
+.quality-group summary::-webkit-details-marker{display:none}
+.quality-group summary>div{min-width:0;display:grid;gap:4px}
+.quality-count{min-width:28px;text-align:right;font-size:1.13rem;font-variant-numeric:tabular-nums}
+.quality-group[data-level=critical] .quality-count{color:var(--if-red)}
+.quality-group[data-level=warning] .quality-count{color:var(--if-amber)}
+.quality-items{margin-top:12px;display:grid;gap:8px;max-height:420px;overflow-y:auto}
+.quality-item{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0;padding:10px 0;border-top:1px solid var(--if-line);font-size:.75rem}
+.quality-item>div{min-width:0;overflow-wrap:anywhere}
+.quality-dealer-links{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
+.quality-link{color:var(--if-red);text-decoration:none;font-weight:700}
+.quality-link:hover{text-decoration:underline}
+.quality-empty{margin:0;color:var(--if-muted);font-size:.75rem}
+.quality-launch{margin-top:8px}
+@media(max-width:680px){.quality-metrics{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}.quality-metric{padding:9px}.quality-metric strong{font-size:1.2rem}.quality-metric span{font-size:.6rem}.quality-head,.quality-group,.quality-status{padding:11px}}
+
+
+/* ================================================================
+   IDEAL FLOOR CRM — DESIGN SYSTEM
+   Screen-only. All internal pages and login share these tokens.
+   Page-specific layout, map sizing, semantic states and printing stay intact.
+   ================================================================ */
+@media screen {
+  :root {
+    --crm-ui-surface:#fff;
+    --crm-ui-paper:#faf9f7;
+    --crm-ui-border:#e2dedb;
+    --crm-ui-muted:#696b73;
+    --crm-ui-neutral:#292a30;
+    --crm-ui-control-text:#44464d;
+    --crm-ui-canvas:#f4f2ef;
+    --crm-ui-accent:#b9040a;
+    --crm-ui-accent-hover:#97030a;
+    --crm-ui-accent-soft:#f8e9ea;
+    --crm-ui-active-bg:#292a30;
+    --crm-ui-active-fg:#fff;
+    --crm-ui-focus:#ad1a25;
+    --crm-ui-card-radius:16px;
+    --crm-ui-hero-radius:24px;
+    --crm-ui-radius:11px;
+    --crm-ui-control:42px;
+    --crm-ui-gap:12px;
+    --crm-ui-hero:radial-gradient(circle at 91% -12%,rgba(185,4,10,.43),transparent 25rem),linear-gradient(120deg,#171719,#292628);
+    --crm-ui-shadow:0 6px 22px rgba(29,24,24,.045);
+  }
+  :root[data-crm-theme="dark"] {
+    --crm-ui-surface:#191a1f;
+    --crm-ui-paper:#222329;
+    --crm-ui-border:#373940;
+    --crm-ui-muted:#afb1ba;
+    --crm-ui-neutral:#f2f3f5;
+    --crm-ui-control-text:#e3e5e9;
+    --crm-ui-canvas:#101114;
+    --crm-ui-accent:#f17a81;
+    --crm-ui-accent-hover:#ff9ba0;
+    --crm-ui-accent-soft:#38232a;
+    --crm-ui-active-bg:#e6e4e2;
+    --crm-ui-active-fg:#25262b;
+    --crm-ui-focus:#f0828a;
+    --crm-ui-shadow:0 6px 22px rgba(0,0,0,.12);
+  }
+  /* Shared type, section hierarchy, and header material. */
+  body :is(.app-page-shell,.command-center-shell,.dealer-profile-shell,.sales-shell,.workshop-shell,.audit-shell,.pricing-shell,.map-workspace-header,.login-form-shell) {
+    font-family:Onest,Inter,system-ui,-apple-system,sans-serif;
+  }
+  body :is(.cc-hero,.app-page-hero,.sales-hero,.pricing-hero,.workshop-hero,.training-hero,.audit-hero,.dealer-profile-hero) {
+    border-radius:var(--crm-ui-hero-radius)!important;
+    background:var(--crm-ui-hero)!important;
+    border-color:rgba(255,255,255,.08)!important;
+    box-shadow:0 14px 34px rgba(25,22,24,.10);
+  }
+  body :is(.cc-hero,.app-page-hero,.sales-hero,.pricing-hero,.workshop-hero,.training-hero,.audit-hero) h1 {
+    font-size:clamp(1.7rem,3vw,2.65rem)!important;
+    font-weight:750;letter-spacing:-.045em;line-height:1.12;
+    color:#fff!important;text-shadow:none;
+  }
+  body :is(.app-page-hero-copy,.pricing-hero-copy,.sales-hero-copy,.training-hero-copy,.workshop-hero-copy,.audit-hero-copy)>p {
+    font-size:.83rem;line-height:1.58;color:#d1cdd0!important;
+  }
+  body :is(.crm-section-heading,.sales-intelligence-head,.quality-head,.market-controls,.cc-panel-head) h2 {
+    font-size:1.05rem;font-weight:800;letter-spacing:-.018em;line-height:1.3;
+  }
+  /* Cards use one restrained border, radius and surface in both themes.
+     No grid or flex geometry is imposed on page-specific card layouts. */
+  body :is(.cc-panel,.cc-kpi-card,.app-panel,.app-toolbar-card,.dealer-list-toolbar,
+    .sales-toolbar,.sales-intelligence-dealer,.sales-intelligence-kpi,
+    .workshop-panel,.pricing-price-list-card,.pricing-list-card,
+    .audit-toolbar,.audit-list-shell,.crm-team-person,.crm-team-summary>div,
+    .backup-card,.quality-head,.quality-group,.quality-metric,.quality-status,
+    .market-controls,.market-card,.market-kpi,.market-status,.market-filterbar,
+    .ig-row,.ig-stories-status,.crm-instagram-launch) {
+    border-radius:var(--crm-ui-card-radius)!important;
+    border-color:var(--crm-ui-border)!important;
+    background-color:var(--crm-ui-surface)!important;
+    box-shadow:var(--crm-ui-shadow);
+  }
+  body :is(.market-insights,.quality-shell,.market-card,.market-controls,.market-kpi,.crm-team-person,.crm-team-summary>div,.crm-instagram-launch,.backup-card) {
+    color:var(--crm-ui-neutral);
+  }
+  body :is(.market-card,.market-controls,.market-kpi,.market-status,.market-filterbar,
+    .crm-team-person,.crm-team-summary>div,.quality-shell,.crm-launch-copy) :is(small,p,span:not(.quality-count)) {
+    overflow-wrap:anywhere;
+  }
+  body :is(.market-card,.market-controls,.market-kpi,.market-status,.market-filterbar) :is(p,small,th,summary),
+  body .market-kpi>span,body .market-signal>small,body .market-empty,
+  body .crm-launch-copy>span,body :is(.crm-team-person,.crm-team-summary)>small {
+    color:var(--crm-ui-muted)!important;
+  }
+  body .market-table :is(td,th),body .market-signal,body .market-city-list span {border-color:var(--crm-ui-border)}
+  /* The toolbar controls share the same rhythm, without modifying compact
+     table editors, input-group joined corners, map geometry or checkboxes. */
+  body :is(.product-filter-grid,.rec-filter-grid,.exhibition-filter-grid,.competitors-filters,
+    .dealer-toolbar-filters,.market-controls,.market-filterbar,.ig-toolbar,.sales-toolbar,
+    .pricing-toolbar,.workshop-stock-toolbar,.audit-toolbar,.training-toolbar)
+    :is(.form-control,.form-select):not([type="checkbox"]):not([type="radio"]):not(.input-group *) {
+    min-height:var(--crm-ui-control)!important;
+    border:1px solid var(--crm-ui-border)!important;
+    border-radius:var(--crm-ui-radius)!important;
+    background-color:var(--crm-ui-paper)!important;
+    color:var(--crm-ui-control-text)!important;
+    font-family:Onest,Inter,system-ui,sans-serif!important;
+    font-size:.8rem!important;box-shadow:none!important;
+  }
+  body :is(.product-reset-btn,.rec-reset-btn,.exhibition-reset-btn,.competitors-filter-toggle,
+    .dealer-reset-filters,.dealer-filter-toggle,.crm-inline-filter-toggle,.team-secondary,
+    .competitors-secondary-btn,.ig-action,.sales-intelligence-refresh,.dealer-secondary-action) {
+    min-height:var(--crm-ui-control);border-radius:var(--crm-ui-radius)!important;
+    border-color:var(--crm-ui-border)!important;
+    background-color:var(--crm-ui-surface)!important;
+    color:var(--crm-ui-control-text)!important;
+    font-family:Onest,Inter,system-ui,sans-serif;
+    font-weight:700;box-shadow:none!important;
+  }
+  body :is(.product-reset-btn,.rec-reset-btn,.exhibition-reset-btn,.competitors-filter-toggle,
+    .dealer-reset-filters,.dealer-filter-toggle,.crm-inline-filter-toggle,.team-secondary,
+    .competitors-secondary-btn,.ig-action,.sales-intelligence-refresh,.dealer-secondary-action):not(:disabled):hover {
+    border-color:var(--crm-ui-focus)!important;color:var(--crm-ui-accent)!important;
+  }
+  /* Consistent affirmative actions; keep destructive/disabled/semantic buttons separate. */
+  body :is(.app-hero-primary,.team-primary,.login-submit) {
+    min-height:var(--crm-ui-control);border-radius:var(--crm-ui-radius)!important;
+    border-color:transparent!important;background-color:#b9040a!important;
+    color:#fff!important;box-shadow:0 4px 12px rgba(185,4,10,.12)!important;
+    font-family:Onest,Inter,system-ui,sans-serif;
+  }
+  body :is(.app-hero-primary,.team-primary,.login-submit):not(:disabled):hover {background-color:#97030a!important}
+  body.login-page .login-submit {min-height:54px}
+  body.login-page .login-input-wrap {border-radius:var(--crm-ui-radius)!important}
+  body :is(.app-hero-secondary,.app-hero-icon) {border-radius:var(--crm-ui-radius)!important}
+  /* One selected/unselected tab language. Scope to workspace tab bars only,
+     not arbitrary Bootstrap pills, status controls or modal form steps. */
+  body :is(.crm-workspace-tabs,.market-tabs,.product-view-tabs,.pricing-view-tabs,.workshop-tabs,.workshop-stock-view-tabs,
+    .training-tabs,.training-view-tabs,.sales-mobile-tabs,.template-document-tabs) {
+    border-radius:14px!important;border-color:var(--crm-ui-border)!important;
+    background-color:var(--crm-ui-paper)!important;
+  }
+  body :is(.crm-workspace-tabs,.market-tabs,.product-view-tabs,.pricing-view-tabs,.workshop-tabs,.workshop-stock-view-tabs,
+    .training-tabs,.training-view-tabs,.sales-mobile-tabs,.template-document-tabs) :is(button,a) {
+    min-height:38px;border-radius:10px!important;
+    font-family:Onest,Inter,system-ui,sans-serif;font-size:.78rem;font-weight:700;
+    color:var(--crm-ui-muted)!important;
+  }
+  body :is(.crm-workspace-tabs,.market-tabs,.product-view-tabs,.pricing-view-tabs,.workshop-tabs,.workshop-stock-view-tabs,
+    .training-tabs,.training-view-tabs,.sales-mobile-tabs,.template-document-tabs)
+    :is(button,a):is(.active,.is-active,[aria-selected="true"],[aria-pressed="true"]),
+  :root[data-crm-theme] body :is(.crm-workspace-tabs,.market-tabs,.product-view-tabs,.pricing-view-tabs,.workshop-tabs,.workshop-stock-view-tabs,
+    .training-tabs,.training-view-tabs,.sales-mobile-tabs,.template-document-tabs)
+    :is(button,a):is(.active,.is-active,[aria-selected="true"],[aria-pressed="true"]) {
+    background:var(--crm-ui-active-bg)!important;color:var(--crm-ui-active-fg)!important;
+    border-color:var(--crm-ui-active-bg)!important;box-shadow:none!important;
+  }
+  body .crm-inline-filter-toggle.is-active {
+    background:var(--crm-ui-active-bg)!important;color:var(--crm-ui-active-fg)!important;border-color:var(--crm-ui-active-bg)!important;
+  }
+  /* New dashboard entries, especially Instagram and quality, use the same
+     neutral card with the corporate accent rather than unrelated palettes. */
+  body .crm-instagram-launch .crm-launch-icon {
+    background:var(--crm-ui-accent-soft)!important;color:var(--crm-ui-accent)!important;
+    border-radius:var(--crm-ui-radius);
+  }
+  body .crm-launch-copy small {color:var(--crm-ui-accent)!important}
+  body .crm-instagram-launch:hover {border-color:var(--crm-ui-focus)!important}
+  body #home-instagram,:root[data-crm-theme] body #home-instagram {
+    --ig-card:var(--crm-ui-surface);--ig-inset:var(--crm-ui-paper);--ig-text:var(--crm-ui-neutral);
+    --ig-muted:var(--crm-ui-muted);--ig-border:var(--crm-ui-border);--ig-line:var(--crm-ui-border);
+    --ig-track:var(--crm-ui-border);--ig-accent:var(--crm-ui-accent);
+  }
+  /* Accessible keyboard focus and coherent modal shell. Native map controls
+     and the custom dealer/document modal internals retain their layout. */
+  body :is(.app-page-shell,.command-center-shell,.dealer-profile-shell,.sales-shell,.workshop-shell,.audit-shell,.pricing-shell,.login-form-shell)
+    :is(button,a,input,select,textarea,summary):focus-visible {
+    outline:2px solid var(--crm-ui-focus);outline-offset:3px;
+  }
+  body :is(.app-workspace-page,.audit-page) .modal-content,
+  body.app-workspace-page .modal-content {border-radius:20px}
+  body .workbench-dialog {border-radius:20px;font-family:Onest,Inter,system-ui,sans-serif}
+  body .workbench-card,body .workbench-row {border-radius:var(--crm-ui-card-radius)}
+  body .workbench-dialog :is(button,a,input,select,textarea) {border-radius:var(--crm-ui-radius)}
+  body.map-page :is(.map-search-shell,.map-dealer-card,.map-fold-toggle,.map-workspace-header) {
+    border-radius:var(--crm-ui-card-radius);
+  }
+  body :is(.market-tabs,.market-insights,#market-directory,.quality-shell,.quality-launch,.app-page-actions)[hidden] {display:none!important}
+  @media(max-width:767.98px) {
+    body :is(.cc-hero,.app-page-hero,.sales-hero,.pricing-hero,.workshop-hero,.training-hero,.audit-hero,.dealer-profile-hero) {
+      border-radius:19px!important;padding:18px 16px;
+    }
+    body :is(.cc-hero,.app-page-hero,.sales-hero,.pricing-hero,.workshop-hero,.training-hero,.audit-hero) h1 {font-size:1.65rem!important}
+    body :is(.crm-workspace-tabs,.market-tabs,.product-view-tabs,.pricing-view-tabs,.workshop-tabs,.training-tabs,.sales-mobile-tabs)
+      :is(button,a){font-size:.72rem}
+    body :is(.market-controls,.market-filterbar,.quality-head,.sales-intelligence-task-actions) {min-width:0}
+    body .market-table-wrap {max-width:100%;overflow-x:auto}
+    body :is(.market-tabs,.workshop-tabs) {max-width:100%;overflow-x:auto}
+    body .quality-item {align-items:flex-start}
+  }
+}

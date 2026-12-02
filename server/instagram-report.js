@@ -230,6 +230,7 @@ function install(options) {
     let running = false;
     let pausedUntil = 0;
     let migrated = false;
+    let pendingTurn=0;
     const mustPause = error => !error.locallyDeferred && ([4,17,32,613,80002].includes(error.metaCode) || error.status===429);
     async function refresh(dealer,username,month) {
         try { await syncDealer(dealer,username,month); }
@@ -239,8 +240,11 @@ function install(options) {
             console.warn('Instagram profile update failed',error.metaCode || error.name);
         }
     }
-    async function continuePending() {
-        const pending=await Scan.findOne({pending:true,retryAt:{$lte:new Date()}}).sort({retryAt:1}).lean();
+    async function continuePending(month) {
+        // Prioritize the current reporting month without starving older requests.
+        const due={pending:true,retryAt:{$lte:new Date()}};
+        const currentFirst=++pendingTurn%4!==0;
+        const pending=(currentFirst?await Scan.findOne({...due,month}).sort({retryAt:1}).lean():null)||await Scan.findOne(due).sort({retryAt:1}).lean();
         if (!pending) return;
         const dealer=await Dealer.findOne(getWorkingDealerFilter({_id:pending.dealerId})).select('instagram instagram_extra').lean();
         if (dealer && dealerHandles(dealer).includes(pending.username)) {
@@ -273,7 +277,7 @@ function install(options) {
                 await Rotation.updateOne({_id:'dealers'},{$set:{queuedMonth:month}},{upsert:true});
                 console.info('Instagram automatic monthly queue accounts='+queued+' month='+month);
             }
-            await continuePending();
+            await continuePending(month);
             const cursor = rotation?.lastDealer;
             const query = cursor ? { $and: [filter, { _id: { $gt: cursor } }] } : filter;
             const dealer = await Dealer.findOne(query).select('instagram instagram_extra').sort({ _id: 1 }).lean();
