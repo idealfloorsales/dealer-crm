@@ -5559,17 +5559,11 @@ app.get('/api/matrix', requireAnyPermission('can_view_products', 'can_view_repor
 
 app.get('/api/sales', requirePermission('can_view_sales'), async (req, res) => {
     try {
-        const { month, months, dealerId } = req.query;
-        const {validMonth}=require('./server/sales-changes');
-        if(month!==undefined&&!validMonth(month)||months!==undefined&&(typeof months!=='string'||!/^\d{1,2}$/.test(months))||dealerId!==undefined&&(typeof dealerId!=='string'||!dealerId.trim()||dealerId.length>100))return res.status(400).json({error:'Некорректный период или дилер'});
-        let filter = month ? { month } : {};
-        if (!month && months) {
-            const count = Math.max(1, Math.min(24, Number(months) || 6));
-            const now = new Date(almatyMonthKey()+'-01T00:00:00Z');
-            now.setUTCMonth(now.getUTCMonth() - (count - 1));
-            const minMonth = now.toISOString().slice(0, 7);
-            filter = { month: { $gte: minMonth } };
-        }
+        const { dealerId } = req.query;
+        if(dealerId!==undefined&&(typeof dealerId!=='string'||!dealerId.trim()||dealerId.length>100))return res.status(400).json({error:'Некорректный дилер'});
+        let filter;
+        try{filter=require('./server/sales-period').readPeriod(req.query,almatyMonthKey());}
+        catch(error){return res.status(400).json({error:error.message});}
         const scope = getUserScope(req);
         const companySalesView = req.query.context === 'sales' && hasPermission(req, 'can_view_sales');
 
