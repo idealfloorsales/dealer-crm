@@ -870,7 +870,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const input=$('exhibition-pos-quantity');
         if(!preview||!input||!inspectionContext||inspectionContext.kind!=='pos')return;
         const requested=Number(input.value);
-        if(!Number.isSafeInteger(requested)||requested<0||requested>1000){
+        if(!String(input.value).trim()||!Number.isSafeInteger(requested)||requested<0||requested>1000){
             preview.textContent='Введите целое количество от 0 до 1000.';
             return;
         }
@@ -944,6 +944,7 @@ document.addEventListener('DOMContentLoaded', () => {
             };
             if(kind!=='pos')body.present=Boolean($('exhibition-inspection-present')?.checked);
             else {
+                if(!String($('exhibition-pos-quantity')?.value??'').trim())throw new Error('Укажите количество оборудования явно. Если оборудования нет, введите 0.');
                 body.posQuantity=parsePositiveInteger('exhibition-pos-quantity');
             }
         }catch(error){showInspectionError(error.message);return;}

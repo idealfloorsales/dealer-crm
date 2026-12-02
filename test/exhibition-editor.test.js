@@ -9,7 +9,7 @@ const css=fs.readFileSync(path.join(__dirname,'../public/report.css'),'utf8');
 const dealerId='507f191e810c19729de860ea', productId='507f1f77bcf86cd799439011';
 
 function setup(){
- const start=report.indexOf('    function openInspectionEditor(');
+ const start=report.indexOf('    function updatePosQuantityPreview(');
  const end=report.indexOf('    function resetFilters()',start);
  assert.ok(start>0&&end>start);
  const nodes=new Map();
@@ -31,7 +31,7 @@ function setup(){
  const fetch=async(url,options)=>{
   const body=JSON.parse(options.body);requests.push({url,body});
   return {ok:responseOK,json:async()=>responseOK?{
-   status:'ok',present:body.present??null,
+   status:'ok',present:body.present??null,posQuantity:body.posQuantity,
    inspection:{...body,checkedAt:new Date().toISOString(),checkedBy:'Тест'}
   }:{error:'Сохранение отклонено'}};
  };
@@ -90,6 +90,7 @@ test('equipment defect status does not overwrite workshop POS quantity',async()=
  await s.obj.saveInspection({preventDefault(){}});
  assert.equal(s.requests[0].body.present,undefined);
  assert.equal(s.requests[0].body.priceTag,'unknown');
+ assert.equal(s.requests[0].body.posQuantity,3);
  assert.equal(s.pos.dealers[0].value,3);
 });
 test('failed save shows message and keeps inspection editor open',async()=>{
@@ -108,4 +109,19 @@ test('invalid replacement quantities do not send network writes',async()=>{
  await s.obj.saveInspection({preventDefault(){}});
  assert.equal(s.requests.length,0);
  assert.equal(s.$('exhibition-inspection-feedback').hidden,false);
+});
+
+test('explicit POS quantity updates the dealer display only; blank quantity cannot silently clear it',async()=>{
+ const s=setup();s.obj.openInspectionEditor({dealerId,kind:'pos',key:s.pos.name});
+ assert.match(s.$('exhibition-pos-quantity-preview').textContent,/Остатки Цеха не меняются/);
+ s.$('exhibition-pos-quantity').value='';
+ await s.obj.saveInspection({preventDefault(){}});
+ assert.equal(s.requests.length,0);
+ assert.equal(s.$('exhibition-inspection-feedback').hidden,false);
+ s.$('exhibition-pos-quantity').value='7';
+ await s.obj.saveInspection({preventDefault(){}});
+ assert.equal(s.requests.length,1);
+ assert.equal(s.requests[0].body.posQuantity,7);
+ assert.equal(s.pos.dealers[0].value,7);
+ assert.equal(s.product.dealers[0].sample_qty,2);
 });

@@ -43,7 +43,7 @@ test('invalid quantities, kind and condition are rejected',()=>{
 test('inspection defaults are stable for older matrix rows',()=>{
  assert.deepEqual(normalizeInspection(null),{
   condition:'ok',priceTag:'unknown',priceTagQty:0,replacementQty:0,
-  note:'',checkedAt:null,checkedBy:''
+  posQuantity:null,note:'',checkedAt:null,checkedBy:''
  });
 });
 test('scoped sample edit toggles only dealer products and logs the inspection',async()=>{
@@ -194,4 +194,11 @@ test('batch rejects stale or invalid selections before any DB update',async()=>{
  const invalid=await run([{dealerId,productId,present:'true',expectedPresent:false}]);
  assert.equal(invalid.code,400);
  assert.equal(writes,0);
+});
+
+test('POS quantity must be an explicit integer, not a blank, null, boolean or array',()=>{
+ for(const value of ['',null,false,true,[],[4],{},' '])assert.throws(()=>parsePayload({kind:'pos',key:STANDARD_POS_NAMES[0],posQuantity:value}),/количество/i);
+ assert.equal(parsePayload({kind:'pos',key:STANDARD_POS_NAMES[0],posQuantity:0}).posQuantity,0);
+ assert.equal(parsePayload({kind:'pos',key:STANDARD_POS_NAMES[0],posQuantity:4}).posQuantity,4);
+ assert.equal(parsePayload({kind:'pos',key:STANDARD_POS_NAMES[0]}).posQuantity,undefined);
 });

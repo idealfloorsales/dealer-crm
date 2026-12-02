@@ -42,7 +42,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const colSummary = document.getElementById('summary-col');
 
     const now = new Date();
-    monthPicker.value = now.toISOString().slice(0, 7);
+    monthPicker.value = salesIntelligenceToday().month;
 
     // КОНФИГУРАЦИЯ ГРУПП
     let groupsConfig = [
@@ -51,6 +51,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     let allDealers = [];
     let currentSales = [];
+    let salesBaseline = [];
+    let saveConflict = false;
     let allSectors = [];
     let canEditFact = false;
     let canEditPlan = false;
@@ -393,7 +395,7 @@ document.addEventListener('DOMContentLoaded', () => {
         } else if (state === 'dirty') {
             lastUpdateInfo.innerHTML = '<i class="bi bi-circle-fill"></i> Изменения сохранятся автоматически';
         } else if (state === 'error') {
-            lastUpdateInfo.innerHTML = '<i class="bi bi-exclamation-triangle me-1"></i>Не удалось сохранить. Повторим автоматически';
+            lastUpdateInfo.innerHTML = '<i class="bi bi-exclamation-triangle me-1"></i>Не удалось сохранить. Изменения остаются на странице';
         } else {
             const time = new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
             lastUpdateInfo.innerHTML = '<i class="bi bi-cloud-check me-1"></i>Сохранено автоматически · ' + time;
@@ -406,7 +408,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function scheduleAutoSave(delay = 900) {
-        if (!canEditFact && !canEditPlan) return;
+        if ((!canEditFact && !canEditPlan) || saveConflict) return;
         cancelScheduledAutoSave();
         autoSaveTimer = setTimeout(() => {
             autoSaveTimer = null;
@@ -418,8 +420,8 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!canEditFact && !canEditPlan) return;
         isDirty = true;
         autoSaveRevision += 1;
-        setSaveButtonState('dirty');
-        setAutoSaveInfo('dirty');
+        setSaveButtonState(saveConflict ? 'error' : 'dirty');
+        if (!saveConflict) setAutoSaveInfo('dirty');
         scheduleAutoSave();
     }
 
@@ -448,7 +450,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function goToCurrentMonth() {
         if (!canLeaveCurrentMonth()) return;
-        monthPicker.value = new Date().toISOString().slice(0, 7);
+        monthPicker.value = salesIntelligenceToday().month;
         cancelScheduledAutoSave();
         isDirty = false;
         loadData();
@@ -475,6 +477,8 @@ document.addEventListener('DOMContentLoaded', () => {
             if (!Array.isArray(dealers) || !Array.isArray(sales)) throw new Error('Некорректный ответ сервера');
             allDealers = dealers;
             currentSales = sales.filter(row => !String(row.dealerId || '').startsWith('PLAN_manager_'));
+            salesBaseline = JSON.parse(JSON.stringify(currentSales));
+            saveConflict = false;
             loadedMonth = month;
             isLoading = false;
             clearDirty();
@@ -635,9 +639,8 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function isCurrentSelectedMonth() {
-        const selected = new Date(monthPicker.value + '-01T00:00:00');
-        const today = new Date();
-        return selected.getFullYear() === today.getFullYear() && selected.getMonth() === today.getMonth();
+        const parts=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Almaty',year:'numeric',month:'2-digit'}).format(new Date());
+        return monthPicker.value===parts;
     }
 
     function buildDeviationCell(plan, fact, daysInMonth, currentDay, stableScreenLayout = false) {
@@ -646,7 +649,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const emptyRow = label => '<div class="summary-deviation-row is-neutral"><span>' + label + '</span><strong>—</strong><em>—</em></div>';
         const isCurrent = isCurrentSelectedMonth();
-        const isFuture = !isCurrent && new Date(monthPicker.value + '-01T00:00:00') > new Date();
+        const isFuture = !isCurrent && monthPicker.value>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Almaty',year:'numeric',month:'2-digit'}).format(new Date());
         const comparisonLabel = !isCurrent && !isFuture ? 'Итог месяца к плану' : 'Прогноз к плану';
 
         if (!(planValue > 0)) {
@@ -710,6 +713,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function captureState() {
         if (canEditFact) document.querySelectorAll('.sales-input.inp-fact').forEach(inp => {
+            if(inp.validity?.badInput||inp.validity?.rangeUnderflow||inp.validity?.rangeOverflow)return;
             const row = inp.closest('.sales-row');
             const dealerId = row.dataset.id === "null" ? null : row.dataset.id;
             const dealerName = row.dataset.name;
@@ -723,6 +727,7 @@ document.addEventListener('DOMContentLoaded', () => {
         });
         
         if (canEditPlan) document.querySelectorAll('.plan-input').forEach(inp => {
+            if(inp.validity?.badInput||inp.validity?.rangeUnderflow||inp.validity?.rangeOverflow)return;
             const planKey = inp.dataset.planKey;
             const val = parseFloat(inp.value.replace(',', '.')) || 0;
             let record = currentSales.find(s => s.dealerId === `PLAN_${planKey}`);
@@ -754,12 +759,19 @@ document.addEventListener('DOMContentLoaded', () => {
             return true;
         }
 
+        if(saveConflict){if(manual)window.showToast?.('Сначала скопируйте несохранённые значения и обновите месяц.','warning');return false;}
+        const invalidInput=[...document.querySelectorAll('.plan-input,.sales-input.inp-fact')].find(input=>!input.disabled&&(input.validity.badInput||input.validity.rangeUnderflow||input.validity.rangeOverflow));
+        if(invalidInput){setSaveButtonState('error');window.showToast?.('Проверьте введённые значения продаж.','warning');invalidInput.reportValidity?.();return false;}
         captureState();
 
         const revisionAtStart = autoSaveRevision;
         const monthAtStart = monthPicker.value;
         const payload = JSON.parse(JSON.stringify(currentSales.filter(row => !String(row.dealerId || '').startsWith('PLAN_manager_'))));
 
+        let changes;
+        try{changes=CRMSalesChanges.changes(salesBaseline,payload,{canFact:canEditFact,canPlan:canEditPlan});}
+        catch(error){setSaveButtonState('error');setAutoSaveInfo('error');window.showToast?.(error.message,'error');return false;}
+        if(!changes.length){clearDirty();setSaveButtonState('saved');setAutoSaveInfo('saved');return true;}
         autoSaveInFlight = true;
         autoSaveQueued = false;
         setSaveButtonState('saving');
@@ -769,14 +781,15 @@ document.addEventListener('DOMContentLoaded', () => {
             const res = await fetch(API_SALES + '?context=sales', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ month: monthAtStart, data: payload })
+                body: JSON.stringify({ month: monthAtStart, mode:'changes-v1', changes })
             });
 
             if (!res.ok) {
                 const data = await res.json().catch(() => ({}));
-                throw new Error(data.error || 'Ошибка при сохранении');
+                throw Object.assign(new Error(data.error || 'Ошибка при сохранении'),{status:res.status});
             }
 
+            salesBaseline=payload;
             document.dispatchEvent(new CustomEvent('crm:sales-saved',{detail:{month:monthAtStart}}));
             scheduleSalesIntelligenceRefresh();
             const noNewChanges = revisionAtStart === autoSaveRevision && monthAtStart === monthPicker.value;
@@ -797,7 +810,8 @@ document.addEventListener('DOMContentLoaded', () => {
             setSaveButtonState('error');
             setAutoSaveInfo('error');
 
-            if (manual) {
+            if(e.status===409){saveConflict=true;autoSaveQueued=false;window.showToast?.(e.message,'error');if(lastUpdateInfo)lastUpdateInfo.textContent=e.message;}
+            else if (manual || e.status===400 || e.status===403) {
                 if (window.showToast) window.showToast(e.message || 'Не удалось сохранить продажи', 'error');
                 else alert(e.message || 'Не удалось сохранить продажи');
             } else {
@@ -808,7 +822,7 @@ document.addEventListener('DOMContentLoaded', () => {
         } finally {
             autoSaveInFlight = false;
 
-            if (autoSaveQueued || isDirty && revisionAtStart !== autoSaveRevision) {
+            if (!saveConflict && (autoSaveQueued || isDirty && revisionAtStart !== autoSaveRevision)) {
                 autoSaveQueued = false;
                 scheduleAutoSave(250);
             }
@@ -827,7 +841,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const percent = hasPlan ? (Number(fact) / Number(plan)) * 100 : 0;
         const level = getProgressLevel(percent, hasPlan);
         const shownPercent = hasPlan ? Math.round(percent) + '%' : 'Без плана';
-        const width = hasPlan ? Math.min(percent, 100) : 0;
+        const width = hasPlan ? Math.max(0,Math.min(percent,100)) : 0;
 
         return `<article class="sales-performance-card is-${level}">
             <div class="sales-performance-card-top">
@@ -984,7 +998,7 @@ document.addEventListener('DOMContentLoaded', () => {
         printSalesBody.innerHTML = [...grouped.entries()].map(([section, sectionRows]) => {
             const items = sectionRows.map(row => {
                 const pctText = row.percent === null ? 'Без плана' : Math.round(row.percent) + '%';
-                const barWidth = row.percent === null ? 0 : Math.min(row.percent, 100);
+                const barWidth = row.percent === null ? 0 : Math.max(0,Math.min(row.percent,100));
                 const planText = row.plan > 0 ? fmt(row.plan) + ' м²' : '—';
 
                 return `<article class="sales-print-item is-${row.level} ${row.isTotal ? 'is-total' : ''}">
@@ -1014,11 +1028,10 @@ document.addEventListener('DOMContentLoaded', () => {
         const summaryScrollTop = Number.isFinite(options.summaryScrollTop)
             ? options.summaryScrollTop
             : (summaryList?.scrollTop || 0);
-        const date = new Date(monthPicker.value);
-        const daysInMonth = new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
-        const today = new Date();
-        let currentDay = daysInMonth; 
-        if (today.getFullYear() === date.getFullYear() && today.getMonth() === date.getMonth()) { currentDay = today.getDate(); }
+        const [year,monthNumber]=monthPicker.value.split('-').map(Number);
+        const daysInMonth=new Date(Date.UTC(year,monthNumber,0)).getUTCDate();
+        const local=salesIntelligenceToday();
+        const currentDay=monthPicker.value===local.month?local.day:monthPicker.value>local.month?0:daysInMonth;
 
         if (!summaryOnly) container.innerHTML = '';
         summaryList.innerHTML = '';
@@ -1065,7 +1078,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         </div>
                         <div class="sales-row-actions">
                             <div class="sales-input-group">
-                                <input type="number" step="0.01" min="0" inputmode="decimal" class="sales-input inp-fact" value="${fact!==0?fact:''}" placeholder="0" ${canEditFact ? '' : 'disabled'}>
+                                <input type="number" step="0.01" inputmode="decimal" class="sales-input inp-fact" value="${fact!==0?fact:''}" placeholder="0" ${canEditFact ? '' : 'disabled'}>
                                 <span>м²</span>
                             </div>
                             ${item.isCustom && canEditFact ? `<button class="sales-delete-row btn-del-row" type="button" title="Удалить"><i class="bi bi-x-lg"></i></button>` : ''}
@@ -1145,7 +1158,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const { percent, forecast } = calculateProgress(plan, factVal, daysInMonth, currentDay);
             const level = percent >= 90 ? 'good' : percent >= 70 ? 'mid' : 'low';
             const planVal = plan !== 0 ? plan : '';
-            const width = Math.min(percent, 100);
+            const width = Math.max(0,Math.min(percent,100));
             const deviationCell = buildDeviationCell(plan, factVal, daysInMonth, currentDay, true);
 
             return `<div class="summary-item ${isSubItem ? 'is-sub' : ''}">
@@ -1159,7 +1172,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         <input type="number" min="0" step="0.01" inputmode="decimal" class="plan-input" data-plan-key="${planKey}" value="${planVal}" placeholder="0" ${canEditPlan ? '' : 'disabled'}>
                     </label>
                     <div><span>Факт, м²</span><strong>${fmt(factVal)}</strong></div>
-                    <div><span>Прогноз, м²</span><strong>${fmt(forecast)}</strong></div>
+                    <div><span>Прогноз, м²</span><strong>${isCurrentSelectedMonth()&&plan>0?fmt(forecast):'—'}</strong></div>
                     ${deviationCell}
                 </div>
                 <div class="sales-summary-progress"><span class="is-${level}" style="width:${width}%"></span></div>
@@ -1248,6 +1261,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 if(confirm('Удалить эту разовую запись?')) {
                     captureState();
                     const row = e.target.closest('.sales-row');
+                    if(!canEditFact)return;
                     const name = row.dataset.name;
                     const group = row.closest('.region-card')?.dataset.group;
                     currentSales = currentSales.filter(s => !(s.isCustom && s.group === group && s.dealerName === name));
@@ -1571,7 +1585,8 @@ window.addEventListener('afterprint',()=>window.close());
     if (customSaveBtn) {
         customSaveBtn.onclick = () => {
             const name = (customNameInput?.value || '').trim();
-            if (!name || !pendingCustomGroup) return;
+            if (!name || !pendingCustomGroup || !canEditFact) return;
+            if(currentSales.some(s=>s.isCustom&&s.group===pendingCustomGroup&&s.dealerName===name)){window.showToast?.('Разовая продажа с этим названием уже есть в группе.','warning');return;}
             currentSales.push({
                 month: monthPicker.value,
                 group: pendingCustomGroup,
@@ -1621,6 +1636,7 @@ window.addEventListener('afterprint',()=>window.close());
 
     document.addEventListener('change', e => {
         if (!e.target.matches('.sales-input, .plan-input')) return;
+        if(e.target.validity.badInput||e.target.validity.rangeUnderflow||e.target.validity.rangeOverflow){e.target.reportValidity();return;}
 
         const isPlanInput = e.target.matches('.plan-input');
         const planKey = isPlanInput ? e.target.dataset.planKey : '';

@@ -2,11 +2,8 @@
     if (window.CRMAuth?.ready) await CRMAuth.ready;
     if (!window.CRMAuth?.user || !CRMAuth.can('can_manage_users')) return;
     const main = document.querySelector('main'), tabs = main?.querySelector('.employee-section-tabs');
-    if (!tabs) return;
-    const tab = document.createElement('button');
-    tab.type = 'button'; tab.dataset.section = 'backups'; tab.setAttribute('aria-pressed','false');
-    tab.innerHTML = '<i class="bi bi-shield-check"></i> Резервные копии'; tabs.appendChild(tab);
-    const panel = document.createElement('section'); panel.dataset.employeePage = 'backups'; panel.hidden = true; panel.className = 'backup-panel'; main.appendChild(panel);
+    const tab=tabs?.querySelector('[data-section="backups"]'),panel=main?.querySelector('[data-employee-page="backups"]');
+    if(!tab||!panel)return;
     let busy = false, state, refreshTimer;
     const esc = value => String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     const date = value => value ? new Date(value).toLocaleString('ru-RU') : 'Ещё не создана';
@@ -59,6 +56,7 @@
         try {await api('automatic','PUT',{enabled:event.target.checked});await load();}
         catch(error){await load().catch(()=>{});tell(error.message);}finally{busy=false;}
     });
-    tab.addEventListener('click',()=>{if(!busy)load().catch(error=>{panel.textContent=error.message;});});
-    if(new URLSearchParams(location.search).has('backup')) tab.click();
+    function activate(){if(!panel.hidden&&!busy)load().catch(error=>{panel.textContent=error.message;});}
+    window.addEventListener('crm:employee-section-change',event=>{if(event.detail?.section==='backups')activate();});
+    activate();
 })();

@@ -31,6 +31,7 @@ function parsePayload(body) {
     const replacementQty=condition==='ok'?0:integer(body.replacementQty,'замена');
     const priceTagQty=kind==='laminate'?integer(body.priceTagQty,'ценники'):0;
     if(body.present!==undefined && typeof body.present!=='boolean')throw Object.assign(new Error('Наличие образца должно быть Да/Нет'),{status:400});
+    if(kind==='pos'&&body.posQuantity!==undefined&&typeof body.posQuantity!=='number')throw Object.assign(new Error('Укажите количество оборудования явно, целым числом от 0 до 1000'),{status:400});
     const posQuantity=kind==='pos'&&body.posQuantity!==undefined?integer(body.posQuantity,'оборудование'):undefined;
     return {
         kind,key,condition,priceTag,priceTagQty,replacementQty,posQuantity,

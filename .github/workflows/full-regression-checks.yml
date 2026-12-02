@@ -1,0 +1,54 @@
+name: CRM full functional regression
+on:
+  pull_request:
+    paths:
+      - 'public/**'
+      - 'server/**'
+      - 'server.js'
+      - 'test/**'
+      - 'package.json'
+      - '.github/workflows/full-regression-checks.yml'
+concurrency:
+  group: crm-full-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  complete-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install production-compatible fixture test dependencies
+        run: |
+          command -v ffmpeg >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
+          npm install --prefix "$RUNNER_TEMP/crm-full" --no-package-lock --no-audit --no-fund --fetch-retries=2 --fetch-timeout=60000 express@4.19.2 helmet@8.1.0 mongoose@8.5.1 exceljs@4.4.0 compression@1.7.4 cors@2.8.5 express-basic-auth@1.2.1 express-rate-limit@7.5.1 bcryptjs@2.4.3 jsonwebtoken@9.0.2 sharp@0.34.5 jsfeat@0.0.8 tesseract.js@6.0.1 @tesseract.js-data/eng@1.0.0 https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz
+      - name: Run all unit, integration, permission, calculation and media tests
+        run: |
+          export NODE_PATH="$RUNNER_TEMP/crm-full/node_modules"
+          find test -maxdepth 1 -name '*.test.js' ! -name 'ui-design-browser.test.js' ! -name 'backup-mongodb-rehearsal.test.js' ! -name 'sales-mongodb.test.js' -print0 | sort -z | xargs -0 node --test --test-concurrency=2
+
+  sales-mongodb:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    services:
+      mongodb:
+        image: mongo:7.0
+        ports: ['27017:27017']
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand({ping:1}).ok'"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Verify conflicting edits, interrupted saves and two-server inserts
+        env:
+          CRM_FIXTURE_MONGO_URI: mongodb://127.0.0.1:27017
+        run: |
+          npm install --prefix "$RUNNER_TEMP/sales-test" --no-package-lock --no-audit --no-fund --fetch-retries=2 --fetch-timeout=60000 express@4.19.2 mongoose@8.5.1
+          NODE_PATH="$RUNNER_TEMP/sales-test/node_modules" node --test test/sales-mongodb.test.js

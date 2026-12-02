@@ -1,0 +1,61 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const {changes}=require('../public/sales-changes');
+const {parse,prepare,install}=require('../server/sales-changes');
+const month='2026-12',a='a'.repeat(24),b='b'.repeat(24),id='c'.repeat(24),customId='d'.repeat(24);
+const regular={_id:id,dealerId:a,dealerName:'Дилер',group:'other',fact:100,plan:0,isCustom:false};
+const custom={_id:customId,dealerName:'Разовая',group:'other',fact:25,plan:0,isCustom:true};
+const rights={canFact:true,canPlan:true},working=new Set([a,b]),groups=new Set(['other','total_all']);
+const body=rows=>({mode:'changes-v1',month,changes:rows});
+const plan=rows=>parse(body(rows),rights);
+const pre=(rows,existing)=>prepare({...plan(rows),existing,working,groups});
+test('client emits only changed cells and explicit custom deletions, preserving negative returns',()=>{
+ const diff=changes([regular,custom],[{...regular,fact:-10}],rights);
+ assert.equal(diff.length,2);assert.deepEqual(diff[0].set,{fact:-10});assert.equal(diff[1].remove,true);
+ assert.equal(diff[1].before.id,customId);
+ assert.deepEqual(changes([regular,custom],[regular,custom],rights),[]);
+ assert.deepEqual(changes([regular],[regular],rights),[]);
+ assert.deepEqual(changes([regular],[],rights),[]);
+ assert.throws(()=>changes([regular,regular],[regular],rights),/повторяющиеся/);
+ assert.deepEqual(changes([regular],[{...regular,fact:999}],{canFact:false,canPlan:true}),[]);
+});
+test('invalid month, legacy full snapshots, unauthorized fields and invalid numbers never reach writes',()=>{
+ assert.throws(()=>parse({month,data:[]},rights),/Обновите/);
+ for(const invalid of [{...body([]),month:{$ne:null}},{...body([]),month:'2026-13'},{...body([]),changes:null}])assert.throws(()=>parse(invalid,rights));
+ const rows=changes([regular],[{...regular,fact:5}],rights);
+ assert.throws(()=>parse(body(rows),{canFact:false,canPlan:true}),/Нет прав/);
+ for(const set of [{fact:Infinity},{fact:'42'},{fact:{$inc:1}},{updatedAt:1},{plan:5}])assert.throws(()=>parse(body([{...rows[0],set}]),rights));
+ assert.throws(()=>parse(body([{identity:{isCustom:false,dealerId:'PLAN_total_all',dealerName:'',group:'PLAN'},before:null,set:{plan:-1}}]),rights),/не может/);
+});
+test('unrelated concurrent edits survive; same-cell conflict and changed deletion are rejected',()=>{
+ const diff=changes([regular,custom],[{...regular,fact:75},custom],rights);
+ const unrelated={...regular,plan:50},w=pre(diff,[unrelated,{...custom,fact:99}]);
+ assert.equal(w.length,1);assert.deepEqual(w[0].set,{fact:75});assert.equal(w[0].filter.fact,100);assert.ok(!('plan' in w[0].filter));
+ assert.throws(()=>pre(diff,[{...regular,fact:120},custom]),/другом/);
+ const remove=changes([regular,custom],[regular],rights);
+ assert.throws(()=>pre(remove,[regular,{...custom,fact:30}]),/другом/);
+ assert.deepEqual(pre(remove,[regular]),[]);
+ assert.deepEqual(pre(diff,[{...regular,fact:75},custom]),[]);
+ assert.throws(()=>pre(diff,[regular,regular]),/дубликаты/);
+});
+test('new rows are inserted only if absent; existing unseen rows and unrelated custom rows remain untouched',()=>{
+ const newRow={dealerId:b,group:'other',dealerName:'Новый',fact:20,isCustom:false};
+ const diff=changes([regular],[regular,newRow],rights);
+ const writes=pre(diff,[regular,custom]);assert.equal(writes.length,1);assert.equal(writes[0].kind,'insert');assert.equal(writes[0].data.fact,20);
+ assert.throws(()=>pre(diff,[regular,{...newRow,_id:id,fact:99}]),/другом/);
+ assert.deepEqual(pre(diff,[regular,{...newRow,_id:id}]),[]);
+});
+test('real route handler denies unauthorized changes, preflights conflicts and never deletes omitted rows',async()=>{
+ let handler,writes=[],reads=0,permission=true;
+ const query=rows=>({select(){return this;},maxTimeMS(){return this;},lean:async()=>rows});
+ const sales={find(){reads++;return query([regular,custom]);},updateOne:async(...args)=>{writes.push(args);return {matchedCount:1,upsertedCount:1};},deleteOne:async f=>{writes.push(['delete',f]);return {deletedCount:1};}};
+ install({app:{post(path,h){assert.equal(path,'/api/sales');handler=h;}},Sales:sales,Dealer:{find:()=>query([{_id:a},{_id:b}])},Sector:{find:()=>query([])},hasPermission:()=>permission,getWorkingDealerFilter:x=>x});
+ const call=async(body,context='sales')=>{const res={code:200,status(n){this.code=n;return this;},json(body){this.body=body;return this;}};await handler({body,query:{context}},res);return res;};
+ permission=false;assert.equal((await call(body([]))).code,403);permission=true;
+ assert.equal((await call({month,data:[]})).code,409);assert.equal(reads,0);assert.equal(writes.length,0);
+ assert.equal((await call(body(changes([regular],[{...regular,fact:40}],rights)))).code,200);
+ assert.equal(writes.length,1);assert.deepEqual(writes[0][1],{$set:{fact:40}});
+ const stale=changes([{...regular,fact:11}],[{...regular,fact:10}],rights);
+ assert.equal((await call(body(stale))).code,409);assert.equal(writes.length,1);
+ assert.equal((await call(body([]))).body.changed,0);assert.equal(writes.length,1);
+});
