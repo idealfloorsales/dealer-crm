@@ -2955,6 +2955,10 @@ document.addEventListener('DOMContentLoaded', () => {
             persistDealerRoute(); refreshRouteSelectionUI(); renderDealerRouteModal();
         });
         dealerRouteModalEl?.addEventListener('hide.bs.modal', () => {
+            if (dealerRouteSortPending) {
+                const status = document.getElementById('dealer-route-status');
+                if (status) status.textContent = '';
+            }
             dealerRouteRevision++; dealerRouteSortPending = false;
         });
     }

@@ -72,6 +72,15 @@ test('production route dialog: mobile containment, ordering, undo, navigation an
    const footer=await page.locator('#dealer-route-modal .modal-footer').boundingBox();
    assert.ok(footer.x>=0&&footer.x+footer.width<=width+1&&footer.y>=0&&footer.y+footer.height<=height+1,'footer fits viewport');
    if(process.env.CRM_UI_SCREENSHOTS){await fs.mkdir(process.env.CRM_UI_SCREENSHOTS,{recursive:true});await page.screenshot({path:path.join(process.env.CRM_UI_SCREENSHOTS,'dealer-route-'+width+'-'+theme+'.png')});}
+   await page.locator('#dealer-route-start').selectOption('@location');await page.locator('#dealer-route-sort').click();
+   const beforeClose=await page.evaluate(()=>routeFixture.ids());
+   await page.locator('#dealer-route-modal [data-bs-dismiss="modal"]').click();
+   await page.evaluate(()=>window.geoSuccess({coords:{latitude:51,longitude:71}}));
+   assert.deepEqual(await page.evaluate(()=>routeFixture.ids()),beforeClose);
+   assert.equal(await page.locator('#dealer-route-status').textContent(),'');
+   await page.waitForSelector('#dealer-route-modal',{state:'hidden'});
+   await page.evaluate(()=>{routeFixture.render();bootstrap.Modal.getInstance(document.getElementById('dealer-route-modal')).show();});
+   await page.waitForSelector('#dealer-route-modal.show');
    await page.locator('#dealer-route-clear-modal').click();assert.equal(await rows.count(),0);
    assert.equal(await page.locator('#dealer-route-open').isDisabled(),true);assert.match(await page.locator('#dealer-route-open').textContent(),/· 0/);
    assert.deepEqual(errors,[]);console.log('Route verified: '+width+' / '+theme);await context.close();
