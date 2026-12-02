@@ -50,7 +50,7 @@
         }
         const scanned=[...accounts.values()];
         return {dealers:rows.length,linked,accounts:accounts.size,feedChecked:scanned.filter(a=>a.checked).length,
-            feedPending:scanned.filter(a=>a.pending).length,feedRateLimited:scanned.filter(a=>a.issue==='rate').length,
+            feedPending:scanned.filter(a=>a.pending).length,feedRetry:scanned.filter(a=>a.issue==='retry').length,feedAuth:scanned.filter(a=>a.issue==='auth').length,feedRateLimited:scanned.filter(a=>a.issue==='rate').length,
             feedUnavailable:scanned.filter(a=>a.issue==='profile').length,storiesTouched:storyAccounts.size,storiesVerified:storyVerified.size,storiesUnavailable:storyUnavailable.size,
             received:posts.size,matched:[...posts.values()].filter(p=>p.ideal).length,credits:credits([...posts.values()]),
             visualMatched,textMatched,manualMatched,noMatch,byType};

@@ -180,7 +180,9 @@ function install(options) {
         });
         if (writes.length) {
             await History.bulkWrite(writes);
-            await visualQueue.enqueue(username,posts);
+            // Publication counts must survive a failure of the optional recognition queue.
+            // Media without recognition remains visibly unverified; later feed refreshes retry it.
+            await visualQueue.enqueue(username,posts).catch(error=>console.warn('Instagram visual enqueue failed '+JSON.stringify({kind:error?.name||'Error'})));
         }
     }
 
@@ -305,7 +307,7 @@ function install(options) {
         await Scan.bulkWrite(entries.map(([username])=>({updateOne:{filter:{username,month},
             update:{$setOnInsert:{username,month,revision:0}},upsert:true}})));
         const queued=await Scan.bulkWrite(entries.map(([username,dealerId])=>({updateOne:{filter:{username,month,pending:{$ne:true},...(onlyMissing?{checkedAt:null}: {})},
-            update:{$set:{dealerId,pending:true,after:'',ranged:true,skipped:0,issue:'',startedAt:now,retryAt:now},$inc:{revision:1}}}})));
+            update:{$set:{dealerId,pending:true,after:'',ranged:true,skipped:0,issue:'',attempts:0,errorReason:'',errorCode:null,errorStatus:null,lastErrorAt:null,startedAt:now,retryAt:now},$inc:{revision:1}}}})));
         setTimeout(tick,0).unref();
         return queued.modifiedCount||0;
     }
@@ -347,7 +349,7 @@ function install(options) {
                 Snapshot.find({username:{$in:handles}}).select('username fetchedAt').lean(),
                 canSales ? Sales.find({ dealerId:{$in:ids}, month, isCustom:{$ne:true} }).select('dealerId fact').lean() : [],
                 canSales ? Daily.find({ dealer:{$in:ids},day:{$gte:month+'-01',$lte:month+'-31'} }).lean() : [],
-                Scan.find({username:{$in:handles},month:{$in:[before,month,next]}}).select('username month checkedAt pending issue retryAt').lean(),
+                Scan.find({username:{$in:handles},month:{$in:[before,month,next]}}).select('username month checkedAt pending issue retryAt errorReason errorCode errorStatus attempts lastErrorAt').lean(),
                 getConnection()
             ]);
             const products = productDirectory(catalog);
@@ -432,7 +434,8 @@ function periodCoverage(usernames,month,byScan,now) {
         const pending=scans.find(s=>s.pending);
         // A scan on the first days of a now closed month cannot certify its remaining weeks.
         const complete=Boolean(last && (end<=+now ? last>=end : dayOf(last)===dayOf(now)));
-        return {username,checked:complete,asOf:last ? new Date(last) : null,pending:Boolean(pending),issue:pending?.issue || ''};
+        return {username,checked:complete,asOf:last ? new Date(last) : null,pending:Boolean(pending),issue:pending?.issue || '',
+            ...(pending?{retryAt:pending.retryAt||null,errorReason:pending.errorReason||'',errorCode:pending.errorCode??null,errorStatus:pending.errorStatus??null,attempts:pending.attempts||0}:{})};
     });
     const dates=accounts.filter(a=>a.checked).map(a=>+a.asOf);
     return {total:accounts.length,checked:dates.length,pending:accounts.filter(a=>a.pending).length,

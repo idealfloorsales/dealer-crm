@@ -2,7 +2,7 @@
 
 const crypto = require('crypto');
 const {handle, handles} = require('../public/instagram-accounts');
-const {fieldsFor, mediaReader, parsePage, scanPeriod, localMonth, monthStart, offsetMonth, PREVIEW_SIZE} = require('./instagram-feed');
+const {fieldsFor, mediaReader, parsePage, scanPeriod, localMonth, monthStart, offsetMonth, PREVIEW_SIZE,retryInfo,mergePreview} = require('./instagram-feed');
 
 function installInstagramMonitor(options) {
     const {
@@ -87,7 +87,8 @@ function installInstagramMonitor(options) {
 
     const scanSchema = new mongoose.Schema({
         username:String, month:String, dealerId:String, startedAt:Date, checkedAt:Date,
-        after:String, ranged:Boolean, pending:Boolean, skipped:Number, retryAt:Date, issue:String, mediaFields:Boolean, revision:{type:Number,default:0}
+        after:String, ranged:Boolean, pending:Boolean, skipped:Number, retryAt:Date, issue:String, mediaFields:Boolean, revision:{type:Number,default:0},
+        errorReason:String,errorCode:Number,errorStatus:Number,attempts:Number,lastErrorAt:Date
     });
     scanSchema.index({username:1,month:1},{unique:true});
     scanSchema.index({pending:1,retryAt:1});
@@ -127,7 +128,13 @@ function installInstagramMonitor(options) {
         timer.unref?.();
         try {
             const response = await fetch(url, { ...options, signal: controller.signal });
-            const payload = await response.json().catch(() => ({}));
+            let payload;
+            try {payload=await response.json();}catch(error){
+                // Preserve HTTP rate/auth status even if Meta returns a non-JSON body.
+                if(response.ok)throw Object.assign(new Error('Meta returned invalid JSON'),{reason:'invalid_json',status:response.status});
+                payload={};
+            }
+            if(response.ok&&(!payload||typeof payload!=='object'||Array.isArray(payload)))throw Object.assign(new Error('Meta returned an empty response'),{reason:'empty_response',status:response.status});
             if (!response.ok || payload.error) {
                 const error = new Error(String(payload.error?.message || 'Meta не выполнила запрос'));
                 error.metaCode = Number(payload.error?.code) || 0;
@@ -503,34 +510,27 @@ function installInstagramMonitor(options) {
             const query={username,month};
             const record=await Scan.findOneAndUpdate(query,{$setOnInsert:{...query,revision:0}},
                 {upsert:true,new:true,setDefaultsOnInsert:true}).lean();
-            let revision=record.revision;
-            const checkpoint=async state=>{
+            let revision=record.revision,attempts=record.attempts||0;
+            const checkpoint=async (state,meta={})=>{
                 const {after,ranged,pending,startedAt,checkedAt,skipped}=state;
                 const updated=await Scan.updateOne({_id:record._id,revision},{
-                    $set:{after,ranged,pending,startedAt,checkedAt,skipped,issue:'',mediaFields:true,dealerId:String(dealer._id),retryAt:new Date(Date.now()+15000)},
+                    $set:{after,ranged,pending,startedAt,checkedAt,skipped,mediaFields:true,dealerId:String(dealer._id),retryAt:new Date(Date.now()+15000),
+                        ...(meta.pageSaved?{issue:'',attempts:0,errorReason:'',errorCode:null,errorStatus:null,lastErrorAt:null}:{})},
                     $inc:{revision:1}
                 });
                 if (!updated.matchedCount) throw Object.assign(new Error('Проверка этой страницы уже обновилась.'),{scanMoved:true});
                 revision++;
+                if(meta.pageSaved)attempts=0;
             };
             const read=mediaReader(fields=>graphGet(page.instagramUserId,token,{fields}));
-            const onHead=async (batch,state)=>{
+            const onHead=async batch=>{
                 if (month!==localMonth(now)) return;
-                let head=batch;
-                if (state.ranged && batch.posts.length<PREVIEW_SIZE && batch.profile.media_count>batch.posts.length) {
-                    // Keep the dealer's latest public posts visible even in an inactive month.
-                    head=parsePage(await read(fieldsFor(username,'',null,null)));
-                }
-                const {profile}=head;
-                const posts=head.posts.sort((a,b)=>b.timestamp-a.timestamp).slice(0,PREVIEW_SIZE);
-                if (head!==batch) {
-                    const cutoff=+monthStart(offsetMonth(month,-1));
-                    await reports.archive(username,posts.map(post=>{
-                        if(+post.timestamp>=cutoff)return post;
-                        const {visualInput,...older}=post;
-                        return older;
-                    }));
-                }
+                // The archived period page already has the profile and posts.
+                // Keep older known preview entries if this period is quiet;
+                // do not spend another Graph request solely on the preview.
+                const cached=await Snapshot.findOne({username}).select('posts').lean();
+                const {profile}=batch;
+                const posts=mergePreview(cached?.posts,batch.posts);
                 await Snapshot.updateOne({username},{
                     $set:{dealerId:String(dealer._id),followersCount:profile.followers_count ?? null,
                         mediaCount:profile.media_count ?? null,checkedMediaCount:posts.length,
@@ -539,16 +539,18 @@ function installInstagramMonitor(options) {
             };
             try {
                 const saved=record.mediaFields ? record : {...record,pending:false};
-                await scanPeriod({username,month,now,saved,read,onHead,checkpoint,pageBudget:options.graphIntervalMs===0 ? 4 : 1,
+                await scanPeriod({username,month,now,saved,read,onHead,checkpoint,onPreviewError:error=>console.warn('Instagram preview update failed '+JSON.stringify({kind:error?.name||'Error'})),pageBudget:options.graphIntervalMs===0 ? 4 : 1,
                     archive:posts=>reports.archive(username,posts)});
             } catch (error) {
                 if (!error.scanMoved) {
                     // Successful pages are durable. Delay the failing profile so other dealers can proceed.
-                    const issue=error.metaCode===190 ? 'auth' : [4,17,32,613,80002].includes(error.metaCode) || error.status===429 ? 'rate' :
-                        [10,100,200].includes(error.metaCode) || error.status===422 ? 'profile' : 'retry';
-                    if (issue==='auth') await checkedConnection(connection,page,true);
-                    if (issue==='rate') await deferRateLimit(connection,error);
-                    await Scan.updateOne({_id:record._id,revision,pending:true},{$set:{issue,retryAt:new Date(Date.now()+(error.retryDelayMs || 3600000))}});
+                    const failure=retryInfo(error,attempts);
+                    if (failure.issue==='auth') await checkedConnection(connection,page,true);
+                    if (failure.issue==='rate') await deferRateLimit(connection,error);
+                    await Scan.updateOne({_id:record._id,revision,pending:true},{$set:{issue:failure.issue,attempts:failure.attempts,
+                        errorReason:failure.reason,errorCode:failure.code,errorStatus:failure.status,lastErrorAt:new Date(),
+                        retryAt:new Date(Date.now()+failure.delayMs)}});
+                    console.warn('Instagram scan retry '+JSON.stringify({issue:failure.issue,reason:failure.reason,code:failure.code,status:failure.status,attempts:failure.attempts,retryMinutes:failure.delayMs/60000}));
                     throw error;
                 }
             }
