@@ -23,3 +23,12 @@ test('actual OCR recognizes a competitor without a logo and does not invent an o
   assert.equal(found.own,null);assert.ok(found.rivals.some(r=>r.brandId==='rimi'&&r.method==='lettering'));
  }finally{await worker.close();}
 });
+
+test('Gemini captures only bounded JPEG samples with frame timing and strips image metadata',async()=>{
+ const {collector}=require('../server/instagram-gemini');
+ const c=collector(true);
+ const img=await sharp({create:{width:1100,height:900,channels:3,background:'#ded8c5'}}).png().toBuffer();
+ for(const time of [0,.5,1,2,3,4])await c.capture(img,{source:'frame',seconds:time,slide:0});
+ assert.equal(c.samples.length,3);assert.deepEqual(c.samples.map(s=>s.seconds),[0,1,2]);
+ for(const s of c.samples){const meta=await sharp(Buffer.from(s.data,'base64')).metadata();assert.equal(meta.format,'jpeg');assert.ok(meta.width<=720&&meta.height<=720);assert.equal(meta.exif,undefined);}
+});
