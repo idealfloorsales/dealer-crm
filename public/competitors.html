@@ -11,6 +11,7 @@
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
     <link rel="stylesheet" href="style.css?v={{VER}}">
     <link rel="stylesheet" href="competitors.css?v={{VER}}">
+    <link rel="stylesheet" href="competitor-analytics.css?v={{VER}}">
     <link rel="icon" href="favicon.gif" type="image/gif">
     <meta name="theme-color" content="#b9040a">
     <script src="theme-init.js?v={{VER}}"></script>
@@ -33,6 +34,12 @@
             </div>
         </section>
 
+        <div id="market-tabs" class="market-tabs" role="tablist" aria-label="Разделы конкурентов" hidden>
+            <button type="button" id="market-tab-directory" role="tab" aria-selected="true" aria-controls="market-directory" data-market-tab="directory"><i class="bi bi-grid"></i> Справочник</button>
+            <button type="button" id="market-tab-analysis" role="tab" aria-selected="false" aria-controls="market-insights" data-market-tab="analysis"><i class="bi bi-bar-chart-line"></i> Аналитика</button>
+            <button type="button" id="market-tab-monitor" role="tab" aria-selected="false" aria-controls="market-insights" data-market-tab="monitor"><i class="bi bi-radar"></i> Мониторинг</button>
+        </div>
+        <div id="market-directory" role="tabpanel" aria-labelledby="market-tab-directory">
         <section id="comp-dashboard" class="competitors-kpis">
             <div class="competitors-loading">Загрузка статистики…</div>
         </section>
@@ -128,6 +135,18 @@
 
         <section id="competitors-grid" class="competitors-grid">
             <div class="competitors-empty">Загрузка базы…</div>
+        </section>
+        </div>
+        <section id="market-insights" role="tabpanel" aria-labelledby="market-tab-analysis" class="market-insights" hidden>
+            <div class="market-controls">
+                <div><h2 id="market-title">Аналитика конкурентов</h2><p id="market-description">Дилерская сеть и найденные публикации</p></div>
+                <label>Период <input type="month" id="market-month" class="form-control"></label>
+                <label>Город <select id="market-city" class="form-select"><option value="">Все доступные города</option></select></label>
+                <button type="button" id="market-refresh" class="competitors-secondary-btn"><i class="bi bi-arrow-clockwise"></i> Обновить</button>
+            </div>
+            <p id="market-status" class="market-status" role="status"></p>
+            <div id="market-kpis" class="market-kpis"></div>
+            <div id="market-body"></div>
         </section>
     </main>
 
@@ -302,5 +321,6 @@
     <script defer src="permissions.js?v={{VER}}"></script>
     <script src="ui-consistency.js?v={{VER}}"></script>
     <script defer src="competitors.js?v={{VER}}"></script>
+    <script defer src="competitor-analytics.js?v={{VER}}"></script>
 </body>
 </html>
