@@ -204,3 +204,5 @@ html[data-crm-theme=dark] #home-instagram {
 
 .ig-rival-signal{display:grid;gap:4px;margin:9px 0;padding:9px 11px;border:1px solid var(--ig-border);border-inline-start:3px solid #b78643;border-radius:8px;background:var(--ig-inset)}
 .ig-rival-signal strong{font-size:.78rem;color:var(--ig-text)}.ig-rival-signal small{font-size:.72rem;color:var(--ig-muted);overflow-wrap:anywhere}
+
+.ig-gemini-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:8px}.ig-gemini-actions a{font-size:.72rem}.ig-gemini-actions .ig-action{min-height:34px}.ig-ai-candidate{color:var(--ig-muted);overflow-wrap:anywhere}.ig-ai-findings{border-inline-start:3px solid #b78643;margin-bottom:10px}

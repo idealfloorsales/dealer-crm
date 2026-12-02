@@ -69,13 +69,14 @@ async function checkMultiBatch(input,codes,recognize,records){
     const ownEvidence=input.ownEvidence||outcome.ownEvidence||outcome.remaining?.ownEvidence||null;
     const competitorMatches=mergeEvidence(input.competitorMatches,outcome.competitorMatches,outcome.remaining?.competitorMatches);
     const state={ownEvidence,competitorMatches,multiRevision:input.multiRevision,skipOwn:input.skipOwn};
-    if(outcome.status==='continuing'&&outcome.remaining?.assets?.length)return {remaining:{...state,
+    const review=outcome.geminiSamples?.length?{geminiSamples:outcome.geminiSamples}:{};
+    if(outcome.status==='continuing'&&outcome.remaining?.assets?.length)return {...review,remaining:{...state,
         assets:[...outcome.remaining.assets,...assets.slice(count)],incomplete:Boolean(input.incomplete||outcome.remaining.incomplete),
         examined:Boolean(input.examined||outcome.remaining.examined)}};
     const examined=Boolean(input.examined||outcome.status!=='unavailable');
     const incomplete=Boolean(input.incomplete||outcome.status!=='no_match');
-    if(count<assets.length)return {remaining:{...state,assets:assets.slice(count),examined,incomplete}};
-    return {result:{...state,status:!examined?'unavailable':incomplete?'partial':'no_match'}};
+    if(count<assets.length)return {...review,remaining:{...state,assets:assets.slice(count),examined,incomplete}};
+    return {...review,result:{...state,status:!examined?'unavailable':incomplete?'partial':'no_match'}};
 }
 function installCatalog(CompRef){
     let cached=null,until=0,inFlight;
@@ -167,7 +168,7 @@ function memoryAvailable(){
     }catch(_){}
     return process.memoryUsage().rss<332*1024*1024;
 }
-function install({History,Product,CompRef,mongoose,recognize=processMedia,canRun=memoryAvailable}) {
+function install({History,Product,CompRef,mongoose,reviewer,recognize=processMedia,canRun=memoryAvailable}) {
     let busy=false, skuCache=[], cachedUntil=0, turn=0;
     const getCatalog=installCatalog(CompRef);
     async function enqueue(username,posts) {
@@ -240,7 +241,9 @@ function install({History,Product,CompRef,mongoose,recognize=processMedia,canRun
                 const start={...reset,multiRevision:directory.revision,skipOwn:Boolean(job.textMatch||oldOwn),
                     ownEvidence:oldOwn||input.ownEvidence||null,
                     competitorMatches:mergeEvidence(job.competitorVisual?.matches,input.competitorMatches)};
-                const outcome=start.assets?.length?await checkMultiBatch(start,skuCache,recognize,directory.records):
+                // Capture only when the administrator has opted in and the small queue has room.
+                const wantGeminiSample=Boolean(reviewer&&await reviewer.canSample(job).catch(()=>false));
+                const outcome=start.assets?.length?await checkMultiBatch({...start,wantGeminiSample},skuCache,recognize,directory.records):
                     {result:{status:'unavailable',ownEvidence:start.ownEvidence,competitorMatches:start.competitorMatches}};
                 const evidence=outcome.remaining||outcome.result;
                 const own=evidence.ownEvidence;
@@ -253,6 +256,11 @@ function install({History,Product,CompRef,mongoose,recognize=processMedia,canRun
                 const update=outcome.remaining?{$set:{...set,visualInput:outcome.remaining,visualDue:new Date()},$unset:{visualLease:1}}:
                     {$set:set,$unset:{visualInput:1,visualDue:1,visualLease:1,visualSourceAt:1}};
                 const saved=await History.updateOne({_id:job._id,visualLease:lease},update);
+                // Review failures must never roll back or interrupt local recognition.
+                if(saved.modifiedCount&&wantGeminiSample&&outcome.geminiSamples?.length&&
+                    (!(own||job.textMatch||job.manualReview?.confirmed)||!evidence.competitorMatches?.length)){
+                    await reviewer.enqueue(job,outcome.geminiSamples).catch(error=>console.warn('Instagram Gemini enqueue interrupted',error.name));
+                }
                 if(saved.modifiedCount&&!outcome.remaining)console.info('Instagram multi-brand visual completed '+JSON.stringify({status:rivalStatus,competitors:(evidence.competitorMatches||[]).length,own:Boolean(own||job.textMatch)}));
                 return true;
             }

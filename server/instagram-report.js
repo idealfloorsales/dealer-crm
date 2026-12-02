@@ -89,6 +89,20 @@ function publicVisual(post) {
     if (visual.status!=='matched') return {status:visual.status,...(Number.isFinite(visual.checkedThrough) ? {checkedThrough:visual.checkedThrough} : {})};
     return {status:'matched',method:visual.method,source:visual.source,slide:visual.slide || 0,seconds:visual.seconds};
 }
+function publicGemini(post,competitors,ideal,brands){
+    const review=post.geminiReview;
+    if(!review?.status)return undefined;
+    const status=review.status==='queued'&&review.expiresAt&&+new Date(review.expiresAt)<=Date.now()?'expired':review.status;
+    const matches=[];
+    for(const match of review.matches||[]){
+        const own=match.brandId==='OWN';
+        const name=own?'IDEAL FLOOR':competitors.find(c=>c.ids?.has(String(match.brandId)))?.name;
+        if(!name||own&&ideal||!own&&brands.includes(name))continue;
+        if(!['logo','lettering'].includes(match.method))continue;
+        matches.push({brand:name,own,method:match.method,source:match.source,slide:match.slide,seconds:match.seconds});
+    }
+    return {status,sampleCount:review.sampleCount||0,matches};
+}
 function classify(posts, products, competitors, revealProducts=true) {
     return posts.filter(p => p.timestamp && Number.isFinite(+new Date(p.timestamp))).map(post => {
         const caption = normalize(post.caption);
@@ -113,10 +127,12 @@ function classify(posts, products, competitors, revealProducts=true) {
             if(text)competitorEvidence.push({brand:c.name,method:'caption'});
             return text||matches.length>0;
         }).map(c=>c.name);
+        const ideal=Boolean(hasBrand || skus.length || post.visual?.status==='matched' || post.manualReview?.confirmed===true);
         const interactions = [post.likeCount, post.commentsCount].every(Number.isFinite)
             ? post.likeCount + post.commentsCount : null;
         return { id: post.id, username: post.username, day: dayOf(post.timestamp), skus:revealProducts ? skus : [], namedSkus:revealProducts ? namedSkus : [],
-            brands,competitorEvidence,competitorStatus:competitors.length?(post.competitorVisual?.status||'not_checked'):undefined, ideal:Boolean(hasBrand || skus.length || post.visual?.status==='matched' || post.manualReview?.confirmed===true),
+            brands,competitorEvidence,competitorStatus:competitors.length?(post.competitorVisual?.status||'not_checked'):undefined, ideal,
+            geminiReview:publicGemini(post,competitors,ideal,brands),
             manualConfirmed:post.manualReview?.confirmed===true,
             kind:post.kind || 'post',visual:publicVisual(post),
             visualSku:revealProducts && post.visual?.status==='matched' && post.visual.method==='sku' ? post.visual.sku : undefined,
@@ -130,6 +146,7 @@ function install(options) {
         kind:String, permalink: String, textMatch: Boolean, likeCount: Number, commentsCount: Number,
         visual: {type:new mongoose.Schema({status:String,method:String,sku:String,source:String,slide:Number,seconds:Number,revision:Number,checkedThrough:Number,checkedAt:Date},{_id:false})},
         competitorVisual:{type:new mongoose.Schema({status:String,revision:String,checkedAt:Date,matches:[{_id:false,brandId:String,method:String,source:String,slide:Number,seconds:Number}]},{_id:false})},
+        geminiReview:{type:new mongoose.Schema({status:String,checkedAt:Date,expiresAt:Date,sampleCount:Number,matches:[{_id:false,brandId:String,method:String,source:String,slide:Number,seconds:Number}]},{_id:false})},
         manualReview:{type:new mongoose.Schema({confirmed:Boolean,reviewedAt:Date,reviewedBy:String,reason:String},{_id:false})},
         manualReviewHistory:{type:[new mongoose.Schema({confirmed:Boolean,reviewedAt:Date,reviewedBy:String,reason:String},{_id:false})],select:false,default:undefined},
         visualInput:{type:mongoose.Schema.Types.Mixed,select:false},visualLease:{type:String,select:false},visualDue:{type:Date,select:false},visualSourceAt:{type:Date,select:false} });
@@ -138,7 +155,18 @@ function install(options) {
     schema.index({ visualDue:1, timestamp:-1 },{partialFilterExpression:{visualDue:{$type:'date'}}});
     const History = mongoose.model('InstagramPostHistory', schema);
     installReview({...options,History});
-    const visualQueue=require('./instagram-visual-queue').install({History,Product,CompRef,mongoose});
+    const reviewer=require('./instagram-gemini').install({History,CompRef,mongoose});
+    const visualQueue=require('./instagram-visual-queue').install({History,Product,CompRef,mongoose,reviewer});
+    app.put('/api/instagram/report/gemini-settings',options.requireAdmin,async(req,res)=>{
+        const enabled=req.body?.enabled;
+        if(typeof enabled!=='boolean'||enabled&&req.body?.confirmedFreeTier!==true)
+            return res.status(400).json({error:'Подтвердите бесплатный тариф Google AI Studio и обработку публичных рекламных кадров.'});
+        try{
+            res.json(await reviewer.setEnabled(enabled,req.user.id));
+        }catch(error){
+            res.status(error.message==='missing_key'?409:503).json({error:error.message==='missing_key'?'Ключ Gemini не настроен или интеграция отключена на сервере.':'Не удалось изменить настройку Gemini.'});
+        }
+    });
     const dailySchema = new mongoose.Schema({ dealer: String, day: String, sku: String, sqm: Number });
     dailySchema.index({ dealer: 1, day: 1, sku: 1 }, { unique: true });
     const Daily = mongoose.model('InstagramReportDailySales', dailySchema);
@@ -315,7 +343,7 @@ function install(options) {
             const handles = [...new Set(dealers.flatMap(dealerHandles))];
             const ids = dealers.map(d => String(d._id));
             const [posts, snapshots, sales, daily, scans, connection] = await Promise.all([
-                History.find({ username: { $in: handles }, timestamp: { $gte: monthStart(before), $lt: monthStart(next) } }).select('username id timestamp caption textMatch visual kind permalink likeCount commentsCount manualReview'+(canCompetitors?' competitorVisual':'')).lean(),
+                History.find({ username: { $in: handles }, timestamp: { $gte: monthStart(before), $lt: monthStart(next) } }).select('username id timestamp caption textMatch visual kind permalink likeCount commentsCount manualReview geminiReview'+(canCompetitors?' competitorVisual':'')).lean(),
                 Snapshot.find({username:{$in:handles}}).select('username fetchedAt').lean(),
                 canSales ? Sales.find({ dealerId:{$in:ids}, month, isCustom:{$ne:true} }).select('dealerId fact').lean() : [],
                 canSales ? Daily.find({ dealer:{$in:ids},day:{$gte:month+'-01',$lte:month+'-31'} }).lean() : [],
@@ -347,6 +375,7 @@ function install(options) {
             });
             res.json({month, rows, stories:await stories.status(handles),connection:connectionStatus(connection),canManageConnection:req.user?.role==='admin' && req.user?.permissions?.is_admin===true,
                 canReview:req.user?.role==='admin' && req.user?.permissions?.is_admin===true,
+                gemini:req.user?.role==='admin' && req.user?.permissions?.is_admin===true ? await reviewer.status().catch(()=>({unavailable:true})) : null,
                 canSales, canMatrix, canCompetitors, hasCompetitorBrands:brands.length > 0,
                 competitorNames:canCompetitors?brands.map(c=>c.name):[],
                 canImport:canSales && hasPermission(req,'can_edit_sales_fact'),
