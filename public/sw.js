@@ -27,6 +27,7 @@ const LOCAL_ASSETS = [
     '/script.js?v={{VER}}',
     '/address-search.js?v={{VER}}',
     '/sales.js?v={{VER}}',
+    '/sales-changes.js?v={{VER}}',
     '/report.js?v={{VER}}',
     '/report.css?v={{VER}}',
     '/products.js?v={{VER}}',

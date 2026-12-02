@@ -27,4 +27,28 @@ jobs:
       - name: Run all unit, integration, permission, calculation and media tests
         run: |
           export NODE_PATH="$RUNNER_TEMP/crm-full/node_modules"
-          find test -maxdepth 1 -name '*.test.js' ! -name 'ui-design-browser.test.js' ! -name 'backup-mongodb-rehearsal.test.js' -print0 | sort -z | xargs -0 node --test --test-concurrency=2
+          find test -maxdepth 1 -name '*.test.js' ! -name 'ui-design-browser.test.js' ! -name 'backup-mongodb-rehearsal.test.js' ! -name 'sales-mongodb.test.js' -print0 | sort -z | xargs -0 node --test --test-concurrency=2
+
+  sales-mongodb:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    services:
+      mongodb:
+        image: mongo:7.0
+        ports: ['27017:27017']
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand({ping:1}).ok'"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Verify conflicting edits, interrupted saves and two-server inserts
+        env:
+          CRM_FIXTURE_MONGO_URI: mongodb://127.0.0.1:27017
+        run: |
+          npm install --prefix "$RUNNER_TEMP/sales-test" --no-package-lock --no-audit --no-fund --fetch-retries=2 --fetch-timeout=60000 express@4.19.2 mongoose@8.5.1
+          NODE_PATH="$RUNNER_TEMP/sales-test/node_modules" node --test test/sales-mongodb.test.js

@@ -1,5 +1,6 @@
 'use strict';
 const {key}=require('../public/sales-changes');
+const {createHash}=require('node:crypto');
 const validMonth=value=>typeof value==='string'&&/^20\d{2}-(0[1-9]|1[0-2])$/.test(value);
 const idPattern=/^[a-f0-9]{24}$/i;
 const text=(value,max,empty=false)=>typeof value==='string'&&value.length<=max&&(empty||Boolean(value.trim()))&&!/[\u0000-\u001f]/.test(value);
@@ -66,7 +67,11 @@ function prepare({month,changes,existing,working,groups}){
         }
         if(!current){
             if(before)throw conflict();
-            writes.push({kind:'insert',filter:rowFilter(month,r),data:{...r,month,fact:0,plan:0,...change.set}});
+            // The built-in unique _id index also protects inserts when two
+            // server processes have both read an absent row. No legacy rows
+            // or indexes need to be rewritten to enable this protection.
+            const _id=createHash('sha256').update(JSON.stringify(['sales-v1',month,key(r)])).digest('hex').slice(0,24);
+            writes.push({kind:'insert',filter:{...rowFilter(month,r),_id},data:{...r,month,fact:0,plan:0,...change.set}});
             continue;
         }
         const set={},filter={_id:current._id,month};
@@ -115,6 +120,7 @@ function install({app,Sales,Dealer,Sector,hasPermission,getWorkingDealerFilter,l
             }
             return res.json({status:'ok',changed:writes.length});
         }catch(error){
+            if(error.code===11000)error=conflict();
             if(!error.status)logger.warn('Sales changes failed',error.name);
             return res.status(error.status||503).json({error:error.status?error.message:'Не все изменения удалось подтвердить. Повторите сохранение; уже сохранённые значения не будут продублированы.'});
         }finally{saving.delete(data.month);}

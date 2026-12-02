@@ -395,7 +395,7 @@ document.addEventListener('DOMContentLoaded', () => {
         } else if (state === 'dirty') {
             lastUpdateInfo.innerHTML = '<i class="bi bi-circle-fill"></i> Изменения сохранятся автоматически';
         } else if (state === 'error') {
-            lastUpdateInfo.innerHTML = '<i class="bi bi-exclamation-triangle me-1"></i>Не удалось сохранить. Повторим автоматически';
+            lastUpdateInfo.innerHTML = '<i class="bi bi-exclamation-triangle me-1"></i>Не удалось сохранить. Изменения остаются на странице';
         } else {
             const time = new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
             lastUpdateInfo.innerHTML = '<i class="bi bi-cloud-check me-1"></i>Сохранено автоматически · ' + time;
@@ -420,8 +420,8 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!canEditFact && !canEditPlan) return;
         isDirty = true;
         autoSaveRevision += 1;
-        setSaveButtonState('dirty');
-        setAutoSaveInfo('dirty');
+        setSaveButtonState(saveConflict ? 'error' : 'dirty');
+        if (!saveConflict) setAutoSaveInfo('dirty');
         scheduleAutoSave();
     }
 
@@ -998,7 +998,7 @@ document.addEventListener('DOMContentLoaded', () => {
         printSalesBody.innerHTML = [...grouped.entries()].map(([section, sectionRows]) => {
             const items = sectionRows.map(row => {
                 const pctText = row.percent === null ? 'Без плана' : Math.round(row.percent) + '%';
-                const barWidth = row.percent === null ? 0 : Math.min(row.percent, 100);
+                const barWidth = row.percent === null ? 0 : Math.max(0,Math.min(row.percent,100));
                 const planText = row.plan > 0 ? fmt(row.plan) + ' м²' : '—';
 
                 return `<article class="sales-print-item is-${row.level} ${row.isTotal ? 'is-total' : ''}">
