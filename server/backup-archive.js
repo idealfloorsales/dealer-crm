@@ -67,14 +67,15 @@ async function createArchive({db, EJSON, key, signal}) {
         }});
         await pipeline(Readable.from(records()), zlib.createGzip(), cipher, limit, fs.createWriteStream(file, {flags:'a', mode:0o600}), {signal});
         await fs.promises.appendFile(file, cipher.getAuthTag());
-        const verified = await verifyArchive({file, dir, EJSON, key});
+        const verified = await verifyArchive({file, dir, EJSON, key,signal});
         await fs.promises.unlink(verified.plaintext);
         const hash = crypto.createHash('md5');
-        for await (const chunk of fs.createReadStream(file)) hash.update(chunk);
+        for await (const chunk of fs.createReadStream(file)) {signal?.throwIfAborted();hash.update(chunk);}
         return {file, dir, counts, createdAt, size:(await fs.promises.stat(file)).size, md5:hash.digest('hex'), cleanup};
     } catch (error) { await cleanup(); throw error; }
 }
-async function verifyArchive({file, dir, EJSON, key}) {
+async function verifyArchive({file, dir, EJSON, key,signal}) {
+    signal?.throwIfAborted();
     const size = (await fs.promises.stat(file)).size;
     if (size < MAGIC.length + 28 || size > MAX_BYTES + 100) throw Error('INVALID_ARCHIVE');
     const handle = await fs.promises.open(file, 'r');
@@ -87,11 +88,12 @@ async function verifyArchive({file, dir, EJSON, key}) {
     const plaintext = path.join(dir, 'verified.jsonl');
     try {
         // Authenticate the whole archive before making it available for any restoration.
-        await pipeline(fs.createReadStream(file, {start:header.length, end:size - 17}), cipher, zlib.createGunzip(), fs.createWriteStream(plaintext, {mode:0o600, flags:'wx'}));
+        await pipeline(fs.createReadStream(file, {start:header.length, end:size - 17}), cipher, zlib.createGunzip(), fs.createWriteStream(plaintext, {mode:0o600, flags:'wx'}),{signal});
         const counts = {}, names = new Set(), digest = crypto.createHash('sha256');
         let headerSeen = false, footer = null;
         const lines = readline.createInterface({input:fs.createReadStream(plaintext), crlfDelay:Infinity});
         for await (const line of lines) {
+            signal?.throwIfAborted();
             if (footer) throw Error('INVALID_ARCHIVE');
             const row = EJSON.parse(line, {relaxed:false});
             if (row.type === 'footer') { footer = row; continue; }

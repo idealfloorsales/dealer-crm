@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const {VISUAL_REVISION,FRAME_STEP}=require('./instagram-visual');
 const {catalog,mergeEvidence}=require('./instagram-competitor-vision');
+const {heavyGate}=require('./heavy-work');
 
 let logoCacheDir;
 async function processMedia(input,codes,competitors=[]) {
@@ -168,7 +169,7 @@ function memoryAvailable(){
     }catch(_){}
     return process.memoryUsage().rss<332*1024*1024;
 }
-function install({History,Product,CompRef,mongoose,reviewer,recognize=processMedia,canRun=memoryAvailable}) {
+function install({History,Product,CompRef,mongoose,reviewer,recognize=processMedia,canRun=memoryAvailable,gate=heavyGate}) {
     let busy=false, skuCache=[], cachedUntil=0, turn=0;
     const getCatalog=installCatalog(CompRef);
     async function enqueue(username,posts) {
@@ -208,6 +209,8 @@ function install({History,Product,CompRef,mongoose,reviewer,recognize=processMed
     }
     async function tick() {
         if (busy || mongoose.connection.readyState!==1 || !canRun()) return false;
+        const release=gate.tryVisual();
+        if(!release)return false;
         busy=true;
         try {
             const lease=randomUUID();
@@ -279,7 +282,7 @@ function install({History,Product,CompRef,mongoose,reviewer,recognize=processMed
             if(result && saved.modifiedCount) console.info('Instagram visual completed '+JSON.stringify({kind:job.kind || 'post',status:result.status,method:result.method || '',revision:VISUAL_REVISION}));
             return true;
         } catch (error) { console.warn('Instagram visual check interrupted',error.name); }
-        finally { busy=false; }
+        finally { busy=false;release(); }
     }
     async function poll() {
         const started=Date.now();

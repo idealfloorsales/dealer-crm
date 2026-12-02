@@ -1,0 +1,27 @@
+name: CRM backup and resource coordination
+on:
+  pull_request:
+    paths:
+      - 'server/backups.js'
+      - 'server/backup-archive.js'
+      - 'server/heavy-work.js'
+      - 'server/instagram-visual-queue.js'
+      - 'scripts/restore-backup.js'
+      - 'test/backups.test.js'
+      - 'test/heavy-work.test.js'
+      - '.github/workflows/backup-recovery-checks.yml'
+jobs:
+  backup-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Verify priority coordination
+        run: node --test test/heavy-work.test.js
+      - name: Verify encryption, synthetic restore and mocked Drive integration
+        run: |
+          npm install --prefix "$RUNNER_TEMP/backup-test" --no-package-lock --no-audit --no-fund mongoose@8.5.1 express@4.19.2
+          NODE_PATH="$RUNNER_TEMP/backup-test/node_modules" node --test test/backups.test.js
