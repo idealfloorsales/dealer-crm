@@ -16,28 +16,9 @@ jobs:
         with:
           node-version: '20'
       - name: Workspace regression checks
-        run: node --test test/workspace-navigation.test.js test/sales-summary.test.js test/instagram-stories.test.js test/instagram-coverage.test.js test/instagram-report.test.js test/instagram-feed.test.js test/instagram-recognition-review.test.js test/instagram-competitor.test.js test/instagram-gemini.test.js
+        run: node --test test/workspace-navigation.test.js test/sales-summary.test.js test/instagram-stories.test.js test/instagram-coverage.test.js test/instagram-report.test.js test/instagram-feed.test.js test/instagram-recognition-review.test.js test/instagram-competitor.test.js test/instagram-gemini.test.js test/auth-sessions.test.js test/frontend-review.test.js
       - name: Test actual raster and video recognition
         run: |
           command -v ffmpeg >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
           npm install --prefix "$RUNNER_TEMP/ig-vision" --no-package-lock --no-audit --no-fund sharp@0.34.5 jsfeat@0.0.8 tesseract.js@6.0.1 @tesseract.js-data/eng@1.0.0
           NODE_PATH="$RUNNER_TEMP/ig-vision/node_modules" node --test test/instagram-visual.test.js test/instagram-competitor-image.test.js
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.base.sha }}
-          path: .baseline
-      - name: Compare legacy frontend checks against unchanged base
-        run: |
-          node <<'NODE'
-          const {spawnSync}=require('node:child_process');
-          function run(cwd){
-            const r=spawnSync(process.execPath,['--test','test/frontend-review.test.js'],{cwd,encoding:'utf8'});
-            console.log(cwd+'\n'+r.stdout+r.stderr);
-            if(r.error||r.signal||!/^# tests \d+/m.test(r.stdout))throw Error('Incomplete test run '+cwd);
-            return {failures:[...r.stdout.matchAll(/^not ok \d+ - (.+)$/gm)].map(m=>m[1]).sort(),count:Number(r.stdout.match(/^# tests (\d+)/m)[1])};
-          }
-          const base=run('.baseline'),head=run('.');
-          const added=head.failures.filter(x=>!base.failures.includes(x));
-          console.log(JSON.stringify({base,head,added}));
-          if(base.count!==head.count||added.length)process.exit(1);
-          NODE

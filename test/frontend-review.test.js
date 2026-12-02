@@ -24,7 +24,7 @@ test('damaged and wrong-shaped UI settings fall back without stopping the page',
 });
 
 function salesHarness(){
- const pending=[];let renders=0;const c=vm.createContext({monthPicker:{value:'2026-10'},loadRequest:0,isLoading:false,saveBtn:{disabled:false},printBtn:{disabled:false},summaryList:{innerHTML:'old'},performanceCards:{innerHTML:'old'},container:{innerHTML:''},loadedMonth:'',allDealers:[],currentSales:[],API_DEALERS:'/api/dealers',API_SALES:'/api/sales',canEditFact:true,canEditPlan:true,
+ const pending=[];let renders=0;const c=vm.createContext({monthPicker:{value:'2026-10'},loadRequest:0,isLoading:false,saveBtn:{disabled:false},printBtn:{disabled:false},summaryList:{innerHTML:'old'},performanceCards:{innerHTML:'old'},container:{innerHTML:''},loadedMonth:'',allDealers:[],currentSales:[],salesIntelligenceLoaded:false,salesIntelligenceRows:[],renderSalesIntelligence(){},API_DEALERS:'/api/dealers',API_SALES:'/api/sales',canEditFact:true,canEditPlan:true,
  cancelScheduledAutoSave(){},clearDirty(){},renderAll(){renders++;},updateLastModifiedText(){},setSaveButtonState(){},escapeHtml:s=>String(s).replace(/[<>]/g,''),fetch(url){return new Promise(resolve=>pending.push({url,resolve}));}});
  vm.runInContext(between(read('sales.js'),'    async function loadData()', '    function updateLastModifiedText()'),c);
  return {c,pending,renders:()=>renders,reply(offset,month){pending[offset].resolve({ok:true,json:async()=>[{id:'d'+month}]});pending[offset+1].resolve({ok:true,json:async()=>[{dealerId:'d'+month,fact:Number(month)}]});}};
@@ -41,10 +41,10 @@ test('failed monthly load does not enable saving stale sales; manual saves are b
 });
 
 test('reclamation print treats user-entered markup as text in every text field',()=>{
- const c=vm.createContext({allReclamations:[],escapeHtml:v=>String(v??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]))});
+ const c=vm.createContext({allReclamations:[],problemTypeLabels:{},escapeHtml:v=>String(v??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]))});
  vm.runInContext(between(read('reclamations.js'),'    function generatePrintHTML(data)', '    window.print'),c);
  const payload='<img src=x onerror="bad()">';const input=Object.fromEntries(['dealerName','productName','invoiceNumber','clientName','clientPhone','address','houseType','floor','totalArea','purchasedVolume','layingTime','floorFlatness','acclimatization','storageMethod','underlayment','warmFloor','installer','defectMoment','defectVolume','description','clientDemand','resolution'].map(k=>[k,payload]));input.batchNumbers=[payload];
- const html=c.generatePrintHTML(input);assert.ok(!html.includes('<img'));assert.ok(html.includes('&lt;img'));assert.ok(html.includes('&quot;bad()&quot;'));
+ const html=c.generatePrintHTML(input);assert.equal((html.match(/<img\b/g)||[]).length,1);assert.match(html,/<img class="print-brand-logo" src="logo\.png"/);assert.ok(!html.includes('<img src=x'));assert.ok(html.includes('&lt;img'));assert.ok(html.includes('&quot;bad()&quot;'));
 });
 
 test('CRM authorization is scoped to its own API; external errors never log the employee out',async()=>{
@@ -58,11 +58,11 @@ test('CRM authorization is scoped to its own API; external errors never log the 
  await assert.rejects(c.apiFetch('/api/auth/me'),/Сессия завершена/);assert.ok(events.includes('logout'));
 });
 
-test('rejected product and reclamation deletes keep the dialog and list intact and report the server error',async()=>{
+test('rejected product archive and reclamation delete preserve state and report the server error',async()=>{
  for(const kind of ['product','reclamation']){
-  const events=[],window={};const c=vm.createContext({window,canManageProducts:true,canManageReclamations:true,currentViewId:'r1',API_URL:'/api/products',confirm:()=>true,fetch:async()=>({ok:false,json:async()=>({error:'Действие отклонено'})}),alert:message=>events.push(message),modal:{hide:()=>events.push('hidden')},viewModal:{hide:()=>events.push('hidden')},loadProducts:()=>events.push('reload'),fetchReclamations:()=>events.push('reload'),renderList:()=>events.push('render')});
-  const source=kind==='product'?between(read('products.js'),'    window.deleteProduct =', '    if(form)'):between(read('reclamations.js'),'    window.deleteCurrentReclamation =','    // ==========================================');
-  vm.runInContext(source,c);await (kind==='product'?window.deleteProduct('p1'):window.deleteCurrentReclamation());assert.deepEqual(events,['Действие отклонено']);
+  const events=[],window={};const c=vm.createContext({window,canManageProducts:true,allProducts:[{id:'p1',sku:'S',name:'Test'}],archivedProducts:[],notice:()=>events.push('notice'),canManageReclamations:true,currentViewId:'r1',API_URL:'/api/products',confirm:()=>true,fetch:async()=>({ok:false,json:async()=>({error:'Действие отклонено'})}),alert:message=>events.push(message),modal:{hide:()=>events.push('hidden')},viewModal:{hide:()=>events.push('hidden')},loadProducts:()=>events.push('reload'),fetchReclamations:()=>events.push('reload'),renderList:()=>events.push('render')});
+  const source=kind==='product'?between(read('products.js'),'    async function changeArchiveStatus(', '    listContainer?.addEventListener'):between(read('reclamations.js'),'    window.deleteCurrentReclamation =','    // ==========================================');
+  vm.runInContext(source,c);await (kind==='product'?c.changeArchiveStatus('p1',true):window.deleteCurrentReclamation());assert.deepEqual(events,['Действие отклонено']);
  }
 });
 test('rejected dealer and sector deletes neither navigate away nor refresh as if successful',async()=>{
@@ -81,15 +81,15 @@ test('sales print includes signed deviations using the same calculations as the 
  const facts={vip:[]};
  c.renderPrintReport(facts,{total_all:13500},0,0,0,5341.7,30,10);
  let html=c.printSalesBody.innerHTML;
- assert.match(html,/Отклонение/);assert.match(html,/На сегодня/);assert.match(html,/Месяц/);
+ assert.match(html,/Осталось до плана/);assert.match(html,/Темп к дате/);assert.match(html,/Прогноз к плану/);
  assert.match(html,/\+841\.7 м²/);assert.match(html,/\+2525\.1 м²/);assert.match(html,/\+18\.7%/);
  assert.ok(!html.includes('&#xB2;'));assert.ok(html.includes('is-positive'));
  c.renderPrintReport(facts,{total_all:13500},0,0,0,3000,30,10);
  html=c.printSalesBody.innerHTML;assert.match(html,/−1500 м²/);assert.match(html,/−4500 м²/);assert.ok(html.includes('is-negative'));
  vm.runInContext('isCurrentSelectedMonth = () => false;',c);
  c.renderPrintReport(facts,{total_all:13500},0,0,0,15000,30,30);
- html=c.printSalesBody.innerHTML;assert.ok(!html.includes('На сегодня'));assert.match(html,/\+1500 м²/);
- c.renderPrintReport(facts,{},0,0,0,15000,30,30);assert.match(c.printSalesBody.innerHTML,/Нет плана/);
+ html=c.printSalesBody.innerHTML;assert.ok(!html.includes('Темп к дате'));assert.match(html,/Итог месяца к плану/);assert.match(html,/\+1500 м²/);assert.match(html,/<span>Прогноз<\/span><strong>—/);
+ c.renderPrintReport(facts,{},0,0,0,15000,30,30);assert.match(c.printSalesBody.innerHTML,/Без плана/);assert.match(c.printSalesBody.innerHTML,/Задайте месячный план/);
 });
 
 test('payout reload honors the recalculation flag and row status save never reloads the list',async()=>{

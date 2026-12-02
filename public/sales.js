@@ -676,6 +676,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     '<small class="summary-deviation-note">' + (isFuture ? 'Месяц ещё не начался. Темп и прогноз пока недоступны.' : 'Месяц завершён. Итог рассчитан по фактическим продажам.') + '</small>' +
                     '</div>';
             }
+            if(isFuture)return '<div class="summary-deviation-cell"><div class="summary-deviation-main"><span>Месяц ещё не начался</span><strong class="is-neutral">—</strong></div><small class="summary-deviation-note">Прогноз пока недоступен.</small></div>';
             return '<div class="summary-deviation-cell">' +
                 '<div class="summary-deviation-main">' +
                     '<span>Итог месяца к плану</span>' +
@@ -936,7 +937,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 fact: Number(fact) || 0,
                 plan: Number(plan) || 0,
                 percent: hasPlan ? progress.percent : null,
-                forecast: progress.forecast,
+                forecast: isCurrentSelectedMonth()?progress.forecast:null,
                 isTotal,
                 level: hasPlan ? getProgressLevel(progress.percent, true) : 'none'
             });
@@ -992,7 +993,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     <div class="sales-print-item-metrics">
                         <div><span>План</span><strong>${planText}</strong></div>
                         <div><span>Факт</span><strong>${fmt(row.fact)} м²</strong></div>
-                        <div><span>Прогноз</span><strong>${fmt(row.forecast)} м²</strong></div>
+                        <div><span>Прогноз</span><strong>${row.forecast===null?'—':fmt(row.forecast)+' м²'}</strong></div>
                     </div>
                     ${buildDeviationCell(row.plan, row.fact, daysInMonth, currentDay)}
                     <div class="sales-print-item-progress"><span style="width:${barWidth}%"></span></div>

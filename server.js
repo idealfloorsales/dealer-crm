@@ -189,6 +189,7 @@ const userSchema = new mongoose.Schema({
     avatarUrl: String,
     lastLoginAt: Date,
     lastSeenAt: Date,
+    sessionVersion: { type: Number, default: 0, min: 0 },
     isBlocked: { type: Boolean, default: false },
     role: { type: String, enum: ['admin', 'manager', 'guest', 'marketing', 'workshop'], default: 'manager' },
     scope: { type: String, enum: ['all', 'astana', 'regions'], default: 'all' },
@@ -325,21 +326,22 @@ async function seedUsers() {
 // ==========================================
 // НОВАЯ ЗАЩИТА (JWT MIDDLEWARE)
 // ==========================================
+const {sessionVersion,sessionMatches,installSessionRevocation,validLogin,validNewPassword}=require('./server/auth-sessions');
 const authMiddleware = (req, res, next) => {
     if (req.method === 'OPTIONS') return next(); 
     if (req.path === '/api/auth/login' || req.path === '/api/public/telegram' || req.path.startsWith('/api/public/price-share/') || req.path.startsWith('/api/public/offers/') || req.path === '/api/instagram/callback' || !req.path.startsWith('/api')) return next();
 
     const authHeader = req.headers['authorization'];
-    const token = authHeader && authHeader.split(' ')[1]; 
+    const token = typeof authHeader==='string' ? /^Bearer\s+([^\s]+)$/i.exec(authHeader)?.[1] : null; 
 
     if (!token) return res.status(401).json({ error: 'Требуется авторизация' });
 
-    jwt.verify(token, JWT_SECRET, async (err, tokenUser) => {
-        if (err) return res.status(403).json({ error: 'Токен недействителен' });
+    jwt.verify(token, JWT_SECRET, {algorithms:['HS256']}, async (err, tokenUser) => {
+        if (err || typeof tokenUser?.id!=='string' || !/^[a-f0-9]{24}$/i.test(tokenUser.id)) return res.status(401).json({ error: 'Сессия недействительна. Войдите снова.' });
         try {
             const dbUser = await User.findById(tokenUser.id).lean();
-            if (!dbUser || dbUser.isBlocked) {
-                return res.status(403).json({ error: 'Доступ заблокирован' });
+            if (!dbUser || dbUser.isBlocked || !sessionMatches(dbUser,tokenUser)) {
+                return res.status(401).json({ error: 'Сессия завершена или доступ заблокирован. Войдите снова.' });
             }
             const normalizedRole = dbUser.permissions?.is_admin === true ? 'admin' : (dbUser.role || 'manager');
             const normalizedPermissions = { ...(dbUser.permissions || {}) };
@@ -586,16 +588,17 @@ app.use(auditMutationMiddleware);
 // --- API ВХОДА ---
 app.post('/api/auth/login', async (req, res) => {
     try {
-        const { username, password } = req.body;
-        const user = await User.findOne({ username });
-        if (!user) return res.status(400).json({ error: 'Неверный логин' });
+        const { username, password } = req.body || {};
+        if(!validLogin(username,password)) return res.status(400).json({ error: 'Неверный логин или пароль' });
+        const user = await User.findOne({ username:username.trim() });
+        if (!user) return res.status(400).json({ error: 'Неверный логин или пароль' });
         if (user.isBlocked) return res.status(403).json({ error: 'Аккаунт заблокирован' });
 
         const validPass = await bcrypt.compare(password, user.password);
-        if (!validPass) return res.status(400).json({ error: 'Неверный пароль' });
+        if (!validPass) return res.status(400).json({ error: 'Неверный логин или пароль' });
 
         const token = jwt.sign(
-            { id: user._id, role: user.role || 'manager', scope: user.scope || 'all' },
+            { id: user._id.toString(), role: user.role || 'manager', scope: user.scope || 'all', sv:sessionVersion(user.sessionVersion) },
             JWT_SECRET,
             { expiresIn: '7d' }
         );
@@ -676,6 +679,7 @@ const requireAdmin = (req, res, next) => {
     next();
 };
 const requireIsAdmin = requireAdmin;
+installSessionRevocation({app,User,requireAdmin});
 const backups = require('./server/backups').registerBackups({
     app, connection:mongoose.connection, EJSON:mongoose.mongo.BSON.EJSON,
     User, AuditLog, requireAdmin, origin:APP_ORIGIN,
@@ -804,7 +808,7 @@ app.post('/api/admin/users', requireAdmin, async (req, res) => {
     try {
         const { username, password, fullName, lastName, firstName, middleName, phone, email, position, department, officeCity, hireDate, employmentStatus, avatarUrl, role, scope, permissions, isBlocked } = req.body;
         if (!username || !String(username).trim()) return res.status(400).json({ error: 'Укажите логин' });
-        if (!password || String(password).length < 6) return res.status(400).json({ error: 'Пароль должен быть не короче 6 символов' });
+        if (!validNewPassword(password)) return res.status(400).json({ error: 'Новый пароль: минимум 12 символов, не более 72 байт UTF-8.' });
         const normalizedUsername = String(username).trim().toLowerCase();
         const exists = await User.findOne({ username: normalizedUsername });
         if (exists) return res.status(400).json({ error: 'Логин уже занят' });
@@ -886,12 +890,16 @@ app.put('/api/admin/users/:id', requireAdmin, async (req, res) => {
             updateData.username = normalizedUsername;
         }
 
-        if (password && password.trim() !== "") {
-            if (password.length < 6) return res.status(400).json({ error: 'Пароль должен быть не короче 6 символов' });
+        if (password!=null && typeof password!=='string') return res.status(400).json({error:'Некорректный пароль'});
+        if (password && password.trim() !== '') {
+            if (!validNewPassword(password)) return res.status(400).json({error:'Новый пароль: минимум 12 символов, не более 72 байт UTF-8.'});
             const salt = await bcrypt.genSalt(10);
             updateData.password = await bcrypt.hash(password, salt);
         }
-        await User.findByIdAndUpdate(req.params.id, updateData);
+        // Every password change or block invalidates all existing tokens atomically.
+        const revoke=Boolean(updateData.password || updateData.isBlocked);
+        const updated=await User.findByIdAndUpdate(req.params.id,{$set:updateData,...(revoke?{$inc:{sessionVersion:1}}:{})});
+        if(!updated)return res.status(404).json({error:'Сотрудник не найден'});
         res.json({ status: 'ok' });
     } catch (e) { res.status(500).json({ error: e.message }); }
 });

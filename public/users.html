@@ -384,7 +384,7 @@
                             <div class="employee-panel-title"><i class="bi bi-key"></i>Учётная запись CRM</div>
                             <div class="employee-field-grid">
                                 <label><span>Логин</span><input id="u_username" class="form-control" required autocomplete="off" placeholder="ivan"></label>
-                                <label><span>Пароль</span><input id="u_password" class="form-control" type="password" minlength="6" autocomplete="new-password" placeholder="Оставьте пустым, если не меняете"><small class="employee-help">Для нового сотрудника — минимум 6 символов.</small></label>
+                                <label><span>Пароль</span><input id="u_password" class="form-control" type="password" minlength="12" autocomplete="new-password" placeholder="Оставьте пустым, если не меняете"><small class="employee-help">Для нового сотрудника и при смене — минимум 12 символов, до 72 байт UTF-8.</small></label>
                                 <label><span>Роль CRM</span>
                                     <select id="u_role" class="form-select">
                                         <option value="admin">Администратор</option>
@@ -410,6 +410,10 @@
                         <div class="employee-access-block">
                             <div><strong class="d-block" style="font-size:.74rem">Заблокировать вход в CRM</strong><small class="text-muted" style="font-size:.62rem">Не удаляет сотрудника и его историю.</small></div>
                             <div class="form-check form-switch mb-0"><input class="form-check-input" type="checkbox" id="u_isBlocked"></div>
+                        </div>
+                        <div id="employee-session-control" class="employee-access-block" hidden>
+                            <div><strong class="d-block" style="font-size:.74rem">Активные сессии</strong><small class="text-muted" style="font-size:.62rem">Отозвать вход на всех устройствах. Новый вход остаётся доступным. Смена пароля и блокировка тоже завершают старые сессии.</small></div>
+                            <button type="button" id="employee-revoke-sessions" class="btn btn-sm btn-outline-danger">Завершить все сессии</button>
                         </div>
                     </div>
                 </div>
@@ -746,6 +750,7 @@
         profileStatsRequest++;
         document.getElementById('userForm').reset();
         document.getElementById('u_id').value='';
+        document.getElementById('employee-session-control').hidden=true;
         document.getElementById('u_password').required=true;
         document.getElementById('u_role').value='manager';
         document.getElementById('u_scope').value='all';
@@ -763,6 +768,7 @@
         const u=allUsers.find(function(item){return String(item._id)===String(id);});
         if(!u) return;
         document.getElementById('u_id').value=u._id;
+        document.getElementById('employee-session-control').hidden=false;
         const nameParts=legacyNameParts(u);
         document.getElementById('u_lastName').value=nameParts.lastName;
         document.getElementById('u_firstName').value=nameParts.firstName;
@@ -790,6 +796,21 @@
         loadProfileStats(u._id);
     };
 
+    document.getElementById('employee-revoke-sessions').addEventListener('click',async function(){
+        const id=document.getElementById('u_id').value;
+        if(!id)return;
+        const user=allUsers.find(item=>String(item._id)===String(id));
+        if(!confirm('Завершить все сессии сотрудника «'+(user?.fullName||user?.username||'Сотрудник')+'»? Потребуется повторный вход на всех устройствах.'))return;
+        this.disabled=true;
+        try{
+            const res=await fetch('/api/admin/users/'+encodeURIComponent(id)+'/revoke-sessions',{method:'POST'});
+            const data=await res.json().catch(()=>({}));
+            if(!res.ok||data.ok!==true)throw Error(data.error||'Не удалось завершить сессии');
+            alert('Все прежние сессии отозваны.');
+            if(data.self)CRMAuth.logout();
+        }catch(error){alert(error.message||'Не удалось завершить сессии');}
+        finally{this.disabled=false;}
+    });
     window.deleteUser=async function(id){
         if(!confirm('Удалить сотрудника безвозвратно? История действий в журнале останется.')) return;
         const res=await fetch('/api/admin/users/'+encodeURIComponent(id),{method:'DELETE'});
