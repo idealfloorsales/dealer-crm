@@ -10,7 +10,7 @@ test('dealer filters actually collapse on desktop/mobile and delivery matches th
    const source=await fs.readFile(path.join(root,'script.js'),'utf8'),controller=source.slice(source.indexOf('    function setDealerFiltersOpen('),source.indexOf('    function setupEventListeners('));
    assert.ok(controller.includes('function bindDealerFilters'));
    const permissions=await fs.readFile(path.join(root,'permissions.js'),'utf8'),styles=permissions.slice(permissions.indexOf('    function ensureThemeStyles()'),permissions.indexOf('    function ensureMotionStyles()'));
-   const scripts='<script>'+styles+'ensureThemeStyles();window.CRMAuth={ready:Promise.resolve(),user:{id:"filter-fixture"},can:()=>true};(()=>{const dealerFilterToggle=document.getElementById("dealer-filter-toggle");let dealerFiltersInitialized=false;'+controller+'bindDealerFilters();window.filterFixture={bind:bindDealerFilters,set:setDealerFiltersOpen};})();document.getElementById("filter-city").add(new Option("Астана","astana"));</script><script src="/delivery-conditions.js?v=fixture"></script>';
+   const scripts='<script>'+styles+'ensureThemeStyles();window.CRMAuth={ready:Promise.resolve(),user:{id:"filter-fixture"},can:()=>true};(()=>{const dealerFilterToggle=document.getElementById("dealer-filter-toggle");let dealerFiltersInitialized=false;'+controller+'bindDealerFilters();window.filterFixture={bind:bindDealerFilters,set:setDealerFiltersOpen};})();document.getElementById("filter-city").add(new Option("Астана","astana"));document.querySelectorAll("[data-quick-count]").forEach((el,i)=>el.textContent=[130,0,3,126,126][i]);</script><script src="/delivery-conditions.js?v=fixture"></script>';
    res.setHeader('Content-Type','text/html;charset=utf-8');return res.end(html.replace('</head>','<link rel="stylesheet" href="/ui-motion.css"></head>').replace('</body>',scripts+'</body>'));
   }
   const file=path.resolve(root,'.'+url.pathname);if(!file.startsWith(root+path.sep))throw Error();
@@ -19,7 +19,7 @@ test('dealer filters actually collapse on desktop/mobile and delivery matches th
  await new Promise(resolve=>app.listen(0,'127.0.0.1',resolve));const base='http://127.0.0.1:'+app.address().port;let browser;
  try{
   browser=await chromium.launch({executablePath:process.env.CRM_CHROME||'/usr/bin/google-chrome',headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
-  for(const width of [390,768,1558])for(const theme of ['light','dark']){
+  for(const width of [390,768,1024,1280,1366,1510,1920])for(const theme of ['light','dark']){
    const context=await browser.newContext({viewport:{width,height:1000},reducedMotion:'reduce'});
    await context.addInitScript(theme=>document.addEventListener('DOMContentLoaded',()=>{document.documentElement.dataset.crmTheme=theme;}),theme);
    await context.route('**/*',route=>{
@@ -33,6 +33,22 @@ test('dealer filters actually collapse on desktop/mobile and delivery matches th
    await page.waitForFunction(()=>[...document.styleSheets].some(s=>s.href?.includes('delivery-conditions.css')));
    const panel=page.locator('#dealer-toolbar-filters'),toggle=page.locator('#dealer-filter-toggle');
    assert.equal(await panel.isVisible(),width>=768);assert.equal(await toggle.getAttribute('aria-expanded'),String(width>=768));
+   const layout=await page.evaluate(()=>{
+    const selectors=['.dealer-search-field','.dealer-quick-filters','.dealer-sort-select','.dealer-filter-toggle'];
+    const boxes=selectors.map(selector=>{const el=document.querySelector('.dealer-toolbar-main > '+selector),r=el.getBoundingClientRect();return{x:r.x,y:r.y,width:r.width,height:r.height,center:r.y+r.height/2,scroll:el.scrollWidth,client:el.clientWidth};});
+    return boxes;
+   });
+   const [search,quick,sort,filter]=layout;
+   assert.ok(Math.abs(sort.center-filter.center)<1.5,'sort and Filters share a row');
+   if(width>=1280){for(const box of layout)assert.ok(Math.abs(box.center-search.center)<1.5,'all four controls share the desktop top row');}
+   else if(width>=768){assert.ok(Math.abs(search.center-sort.center)<1.5);assert.ok(quick.y>=search.y+search.height,'quick filters use their own tablet row');}
+   else {assert.ok(quick.y>=search.y+search.height);assert.ok(sort.y>=quick.y+quick.height,'mobile sorting and Filters share the final row');}
+   for(let i=0;i<layout.length;i++){
+    const a=layout[i];assert.ok(a.x>=0&&a.x+a.width<=width+1,'toolbar control stays inside viewport');
+    for(const b of layout.slice(i+1))assert.ok(a.x+a.width<=b.x+1||b.x+b.width<=a.x+1||a.y+a.height<=b.y+1||b.y+b.height<=a.y+1,'toolbar controls do not overlap');
+   }
+   if(width>=1366)assert.ok(quick.scroll<=quick.client+1,'all quick-filter chips fit on a wide desktop');
+
    if(width<768)await toggle.click();
    assert.equal(await panel.isVisible(),true);
    await page.locator('#filter-city').selectOption('astana');
