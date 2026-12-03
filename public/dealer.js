@@ -244,7 +244,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (cached) return cached;
         }
         const url = `${API_DEALERS_URL}/${dealerId}?view=profile${force ? `&fresh=${Date.now()}` : ''}`;
-        const response = await fetch(url, force ? { cache: 'no-store' } : undefined);
+        const response = await fetch(url, {cache:'no-store'});
         if (!response.ok) throw new Error('Дилер не найден.');
         const dealer = await response.json();
         cacheDealerProfile(dealer);
@@ -1518,6 +1518,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 body: JSON.stringify(payload)
             });
             if (!response.ok) {
+                if (response.status === 409 || response.status === 428) {
+                    try { sessionStorage.removeItem(profileCacheKey); } catch (_) {}
+                }
                 const data = await response.json().catch(() => ({}));
                 throw new Error(data.error || 'Не удалось сохранить изменения');
             }
