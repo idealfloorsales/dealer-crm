@@ -232,7 +232,7 @@ document.addEventListener('DOMContentLoaded', () => {
     function rowMatches(row) {
         const term = ($('pricing-search')?.value || '').trim().toLowerCase();
         if (term) {
-            const text = [row.dealerName,row.city,row.sector,row.responsible,row.effectivePriceList,row.effectiveDelivery].join(' ').toLowerCase();
+            const text = [row.dealerName,row.city,row.sector,CRMDisplay.responsible(row.responsible),row.effectivePriceList,row.effectiveDelivery].join(' ').toLowerCase();
             if (!text.includes(term)) return false;
         }
         const filter = $('pricing-filter')?.value || 'all';
@@ -330,7 +330,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     const value = item.kind === 'discount'
                         ? esc(discountTitle(item))
                         : esc(item.kind === 'delivery' ? item.deliveryText || 'Условия доставки' : item.priceListName || item.name);
-                    return `<span title="Это условие задано на уровне ${esc(item.scopeType)}">${item.kind === 'discount' ? value : value + ' · ' + esc(item.name)}</span>`;
+                    return `<span title="Это условие задано на уровне ${esc(({all:'всей компании',city:'города',sector:'сектора',dealer:'дилера'})[item.scopeType]||item.scopeType)}">${item.kind === 'discount' ? value : value + ' · ' + esc(item.name)}</span>`;
                 }).join('')}</div>
                 <small>Эти условия нельзя снять только у одного дилера из этой строки — они заданы для региона/города/сети.</small>
               </div>`
@@ -427,7 +427,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         <small>${esc(row.city || 'Город не указан')}${row.sector ? ' · '+esc(row.sector):''}</small>
                     </div>
                     <div class="pricing-dealer-meta">
-                        <strong>${esc(row.responsible || 'Ответственный не указан')}</strong>
+                        <strong>${esc(CRMDisplay.responsible(row.responsible))}</strong>
                         <small>ответственный</small>
                     </div>
                     <div class="pricing-price-base">

@@ -86,8 +86,9 @@ function monitorHarness(count,failLaunch=false){
  };
  const dealers=Array.from({length:count},(_,i)=>({instagram:'dealer'+i}));
  const request=async(url,options)=>{
-   if(url.includes('/acts/')){
+   if(url.includes('/actors/')){
      const input=JSON.parse(options.body);launches.push(input);
+     if(failLaunch===404)return {ok:false,status:404,json:async()=>({error:{type:'record-not-found',message:'Actor with this name was not found'}})};
      if(failLaunch)return {ok:false,status:402,json:async()=>({error:{type:'not-enough-usage-to-run-paid-actor'}})};
      const id='run'+(++sequence);runs.set(id,input);
      return {ok:true,json:async()=>({data:{id}})};
@@ -108,7 +109,7 @@ function monitorHarness(count,failLaunch=false){
  const monitor=module.exports.install({mongoose:{Schema:class{},model:()=>model,connection:{readyState:1}},
    Dealer:{find:()=>({select:()=>({lean:async()=>dealers})})},getWorkingDealerFilter:x=>x,
    archive:async(...args)=>archived.push(args),app:{get(){}},requireAdmin(){}});
- return {monitor,launches,archived,advance:ms=>clock+=ms,document:()=>copy(doc),setNextRunAt:value=>{doc.nextRunAt=value;}};
+ return {monitor,launches,archived,advance:ms=>clock+=ms,document:()=>copy(doc),setNextRunAt:value=>{doc.nextRunAt=value;},setLegacyMissing:()=>{doc.state='failed';doc.error='apify_http_404';delete doc.runId;}};
 }
 test('scheduler automatically completes the 75-account cycle and resumes only at the next interval',async()=>{
  const h=monitorHarness(75);
@@ -144,4 +145,16 @@ test('an existing four-hour deadline is migrated without launching an extra cycl
  assert.equal(+new Date(h.document().nextRunAt),+now+86400000);
  h.advance(20*3600000);await h.monitor.tick();
  assert.equal(h.launches.length,2);
+});
+
+// A missing configured Actor is an integration issue, never an empty successful scan.
+test('missing story Actor is reported separately and does not launch repeatedly',async()=>{
+ const h=monitorHarness(75,404);
+ await h.monitor.tick();
+ let status=await h.monitor.status();
+ assert.equal(status.state,'provider_unavailable');assert.equal(status.error,'actor_unavailable');
+ assert.equal(status.progress.attempted,0);assert.equal(h.archived.length,0);
+ assert.equal(+new Date(status.nextRunAt)-+now,86400000);
+ await h.monitor.tick();h.advance(3600000);await h.monitor.tick();assert.equal(h.launches.length,1);
+ h.setLegacyMissing();status=await h.monitor.status();assert.equal(status.state,'provider_unavailable');
 });

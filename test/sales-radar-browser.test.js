@@ -5,7 +5,7 @@ const {chromium}=require('playwright-core'),{fixture}=require('./fixtures/sales-
 const root=path.resolve(__dirname,'../public');
 test('actual radar buttons show 7 declining, 4 critical and 10 growing dealers in desktop/mobile light/dark layouts',{timeout:120000},async()=>{
  const data=fixture(),errors=[],requests=[];
- const markupName='<img src=x onerror=alert(1)>';data.dealers[0].name=markupName;
+ const markupName='<img src=x onerror=alert(1)>';data.dealers[0].name=markupName;data.dealers[0].responsible='regional_regions';
  const app=http.createServer(async(req,res)=>{
   const url=new URL(req.url,'http://localhost');
   res.setHeader('Cache-Control','no-store');
@@ -22,7 +22,7 @@ test('actual radar buttons show 7 declining, 4 critical and 10 growing dealers i
    if(url.pathname==='/sales.html'){
     let html=await fs.readFile(path.join(root,'sales.html'),'utf8');
     html=html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'').replace(/<html\b/i,'<html data-crm-theme="'+(url.searchParams.get('theme')==='dark'?'dark':'light')+'"');
-    const setup='<script src="/fixture-bootstrap.js"></script><script>const FixtureDate=Date;Date=class extends FixtureDate{constructor(...args){super(...(args.length?args:["2026-12-02T06:00:00Z"]));}static now(){return +new FixtureDate("2026-12-02T06:00:00Z");}};window.CRMAuth={ready:Promise.resolve(),user:{role:"manager"},can:()=>true};window.CRMUI={readStoredJSON:(_key,fallback)=>fallback};window.showToast=()=>{};</script><script src="/sales-changes.js"></script><script src="/sales-radar.js"></script><script src="/sales.js"></script>';
+    const setup='<script src="/fixture-bootstrap.js"></script><script>const FixtureDate=Date;Date=class extends FixtureDate{constructor(...args){super(...(args.length?args:["2026-12-02T06:00:00Z"]));}static now(){return +new FixtureDate("2026-12-02T06:00:00Z");}};window.CRMAuth={ready:Promise.resolve(),user:{role:"manager"},can:()=>true};window.CRMUI={readStoredJSON:(_key,fallback)=>fallback};window.showToast=()=>{};</script><script src="/display-labels.js"></script><script src="/sales-changes.js"></script><script src="/sales-radar.js"></script><script src="/sales.js"></script>';
     res.setHeader('Content-Type','text/html;charset=utf-8');return res.end(html.replace('</body>',setup+'</body>'));
    }
    const file=url.pathname==='/fixture-bootstrap.js'?require.resolve('bootstrap/dist/js/bootstrap.bundle.min.js'):path.resolve(root,'.'+url.pathname);
@@ -49,7 +49,7 @@ test('actual radar buttons show 7 declining, 4 critical and 10 growing dealers i
    await page.waitForSelector('[data-radar-dealer]');
    const count=()=>page.locator('#sales-intelligence-list > [data-radar-dealer]').count();
    const button=key=>page.locator('button[data-radar-filter="'+key+'"]');
-   assert.equal(await count(),26);
+   assert.equal(await count(),26);assert.ok((await page.locator('#sales-intelligence-list').innerText()).includes('Регионы'));assert.ok(!(await page.locator('#sales-intelligence-list').innerText()).includes('regional_regions'));
    for(const [key,n] of [['all',26],['compared',22],['decline',7],['critical',4],['growth',10],['unavailable',4]]){
     assert.equal(await button(key).locator('strong').textContent(),String(n));
     await button(key).click();assert.equal(await count(),n);
@@ -62,7 +62,7 @@ test('actual radar buttons show 7 declining, 4 critical and 10 growing dealers i
    await page.locator('#sales-radar-search').fill('Стабильный 1');assert.equal(await count(),1);
    await button('decline').click();assert.equal(await count(),7);assert.equal(await page.locator('#sales-radar-search').inputValue(),'');
    await page.locator('[data-radar-region]').first().click();assert.equal(await count(),7);
-   await page.getByRole('button',{name:'Сбросить',exact:true}).click();assert.equal(await count(),26);
+   await page.getByRole('button',{name:'Сбросить',exact:true}).click();assert.equal(await count(),26);assert.ok((await page.locator('#sales-intelligence-list').innerText()).includes('Регионы'));assert.ok(!(await page.locator('#sales-intelligence-list').innerText()).includes('regional_regions'));
    await button('critical').focus();await page.keyboard.press('Enter');assert.equal(await count(),4);
    const focus=await page.evaluate(()=>document.activeElement?.dataset.radarFilter);assert.equal(focus,'critical');
    const bounds=await page.locator('#sales-intelligence').boundingBox();assert.ok(bounds.x>=-2&&bounds.x+bounds.width<=width+2);

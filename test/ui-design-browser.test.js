@@ -21,7 +21,7 @@ test('all 15 CRM screens load in Chromium at desktop/mobile sizes and both theme
    if(type==='.html'){
     let html=await fsp.readFile(file,'utf8');
     html=html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'').replace(/<html\b/i,'<html data-crm-theme="'+(url.searchParams.get('theme')==='dark'?'dark':'light')+'"');
-    res.writeHead(200,{'Content-Type':mime[type]});res.end(html);return;
+    res.writeHead(200,{'Content-Type':mime[type]});res.end(html.replace('</head>','<link rel="stylesheet" href="/ui-motion.css"></head>'));return;
    }
    if(!Object.hasOwn(mime,type)){res.writeHead(404).end();return;}
    const stat=await fsp.stat(file);if(!stat.isFile()){res.writeHead(404).end();return;}
@@ -54,10 +54,10 @@ test('all 15 CRM screens load in Chromium at desktop/mobile sizes and both theme
       const cssLoaded=[...document.styleSheets].some(s=>s.href?.includes('/ui-consistency.css'));
       const existingWidth=document.documentElement.scrollWidth;
       const probe=document.createElement('section');probe.id='design-probe';probe.style.cssText='position:fixed;z-index:99999;top:0;left:8px;right:8px;max-width:500px;padding:8px';
-      probe.innerHTML='<div class="market-controls"><label>Период <input type="month" class="form-control"></label><button class="team-secondary" type="button">Обновить</button></div><div class="market-tabs"><button aria-selected="true">Аналитика</button><button aria-selected="false">Мониторинг</button></div><div class="crm-workspace-tabs"><button class="active" aria-pressed="true">Управление</button><button aria-pressed="false">Команда</button></div><section class="quality-shell" hidden>Hidden</section>';
+      probe.innerHTML='<div class="market-controls"><label>Период <input type="month" class="form-control"></label><button class="team-secondary" type="button">Обновить</button></div><div class="market-tabs"><button aria-selected="true">Аналитика</button><button aria-selected="false">Мониторинг</button></div><div class="crm-workspace-tabs"><button class="active" aria-pressed="true">Управление</button><button aria-pressed="false">Команда</button></div><section class="quality-shell" hidden>Hidden</section><div class="crm-toast"><span class="crm-toast-title">Информация</span><span class="crm-toast-message">Проверка читаемости</span></div><a class="crm-workspace-back">Дилеры</a>';
       document.body.appendChild(probe);
       const style=(selector)=>{const el=probe.querySelector(selector),s=getComputedStyle(el),r=el.getBoundingClientRect();return {radius:s.borderTopLeftRadius,color:s.color,bg:s.backgroundColor,height:s.minHeight,display:s.display,width:r.width,right:r.right};};
-      const data={cssLoaded,card:style('.market-controls'),input:style('input'),active:style('.market-tabs [aria-selected=true]'),employeeActive:style('.crm-workspace-tabs .active'),hidden:style('.quality-shell'),token:token('--crm-ui-card-radius'),existingWidth};
+      const data={cssLoaded,card:style('.market-controls'),input:style('input'),active:style('.market-tabs [aria-selected=true]'),employeeActive:style('.crm-workspace-tabs .active'),hidden:style('.quality-shell'),toast:style('.crm-toast'),toastTitle:style('.crm-toast-title'),toastMessage:style('.crm-toast-message'),back:style('.crm-workspace-back'),token:token('--crm-ui-card-radius'),existingWidth};
       probe.remove();return data;
     });
     assert.equal(result.cssLoaded,true,label);
@@ -70,6 +70,10 @@ test('all 15 CRM screens load in Chromium at desktop/mobile sizes and both theme
     assert.ok(ratio(result.active.color,result.active.bg)>=4.5,label+' active tab contrast');
     assert.ok(ratio(result.employeeActive.color,result.employeeActive.bg)>=4.5,label+' employee tab contrast');
     assert.equal(result.hidden.display,'none',label);
+    assert.ok(ratio(result.toastTitle.color,result.toast.bg)>=4.5,label+' toast title contrast');
+    assert.ok(ratio(result.toastMessage.color,result.toast.bg)>=4.5,label+' toast message contrast');
+    if(theme==='dark'&&screen==='instagram-report')assert.ok(ratio(result.back.color,rgb('101114'))>=4.5,label+' back link contrast');
+    if(screen==='dealer'){const tabs=await page.locator('#dealerTab .nav-link').evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect().y));assert.ok(Math.max(...tabs)-Math.min(...tabs)<2,label+' profile tabs stay on one row');}
     assert.ok(result.card.right<=width,label+' probe overflows viewport');
     const modalIds=await page.locator('.modal[id]').evaluateAll(nodes=>nodes.map(n=>n.id));
     if(modalIds.length){

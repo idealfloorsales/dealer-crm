@@ -100,6 +100,27 @@ body:not(.map-page) :is(.app-page-shell,.command-center-shell) { min-width:0; }
   outline-offset:2px;
 }
 
+/* Long dealer navigation stays on one scrollable row at every desktop width. */
+.dealer-profile-page .profile-nav-wrapper{overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:thin}
+.dealer-profile-page .profile-tabs{flex-wrap:nowrap!important;min-width:max-content}
+.dealer-profile-page .profile-tabs .nav-item{flex:1 0 auto}
+
+/* Working text must stay readable in dense catalog and claim cards. */
+.products-page :is(.product-kpi small,.product-kpi em,.product-filter-grid label>span,
+ .product-alias,.product-tag,.product-package-main small,.product-stock small,.product-status){font-size:.75rem}
+.products-page :is(.product-name,.product-package-main strong,.product-stock strong){font-size:.875rem}
+.reclamations-page :is(.rec-kpi small,.rec-kpi em,.rec-card-title small,.rec-card-product small,
+ .rec-card-problem,.rec-card-demand,.rec-card-meta,.rec-card-next,.rec-card-next strong,.rec-card-next small,
+ .rec-toolbar-meta,.rec-filter-grid label>span){font-size:.75rem;line-height:1.45}
+.reclamations-page :is(.rec-card-title strong,.rec-card-product strong){font-size:.875rem}
+.reclamations-page .rec-card-title strong{white-space:normal}
+.reclamations-page :is(.rec-card-demand,.rec-card-meta){white-space:normal}
+.reclamations-page .rec-card-meta{flex-wrap:wrap}
+.reclamations-page .rec-status{font-size:.75rem}
+.products-page :is(.product-kpi small,.product-kpi em,.product-alias,.product-package-main small,.product-stock small),
+.reclamations-page :is(.rec-kpi small,.rec-kpi em,.rec-card-title small,.rec-card-product small,.rec-card-meta,.rec-card-next small){color:var(--crm-ui-muted)!important}
+.market-filterbar input[type="checkbox"]{width:20px;height:20px;min-height:20px;align-self:center;accent-color:#b9040a}
+
 /* Tabs: identical icon alignment, sizing and active contrast on every screen. */
 :is(.product-view-tabs,.pricing-view-tabs,.workshop-tabs,.workshop-stock-view-tabs,
   .employee-tabs,.dealer-edit-nav,.profile-tabs,.training-tabs,.training-view-tabs,
