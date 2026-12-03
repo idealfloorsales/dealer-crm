@@ -14192,3 +14192,18 @@ body:not(.map-page) .dealer-list-toolbar {border-radius:16px!important}
     .summary-deviation-row>em{font-size:.52rem}
     .summary-deviation-note{font-size:.48rem}
 }
+/* Dealer filters: explicit state works at every width and survives theme overrides. */
+#dealer-toolbar-filters[hidden] {display:none!important}
+.command-center-shell #dealer-toolbar-filters:not([hidden]) {display:grid}
+#dealer-toolbar-filters :is(select.form-select,.delivery-filter > summary) {
+  min-height:var(--crm-ui-control,42px)!important;
+  height:var(--crm-ui-control,42px)!important;
+  font-family:Onest,Inter,system-ui,sans-serif!important;
+  font-size:.8rem!important;
+  font-weight:650!important;
+  line-height:1.5!important;
+  background-color:var(--crm-ui-paper,#faf9f7)!important;
+  border-color:var(--crm-ui-border,#e1ddda)!important;
+  color:var(--crm-ui-control-text,#52545a)!important;
+}
+#dealer-toolbar-filters .delivery-filter-icon {display:none}

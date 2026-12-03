@@ -27,6 +27,7 @@ document.addEventListener('DOMContentLoaded', () => {
     
     let currentSort = { column: 'dealer_id', direction: 'asc' };
     let dealerQuickFilter = 'all';
+    let dealerFiltersInitialized = false;
     let dealerRouteIds = [];
     try {
         const savedRoute = JSON.parse(localStorage.getItem('dealer_route_v1') || '[]');
@@ -91,9 +92,7 @@ document.addEventListener('DOMContentLoaded', () => {
             el.classList.toggle('active', el.dataset.filter === dealerQuickFilter);
         });
 
-        const toolbar = dealerFilterToggle?.closest('.dealer-list-toolbar');
-        toolbar?.classList.toggle('filters-open', Boolean(state.filtersOpen));
-        dealerFilterToggle?.classList.toggle('active', Boolean(state.filtersOpen));
+        setDealerFiltersOpen(Boolean(state.filtersOpen));
     }
 
     function restoreDealerScroll(state) {
@@ -1116,6 +1115,26 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     
     // --- SAFE LISTENERS ---
+    function setDealerFiltersOpen(open) {
+        const panel = document.getElementById('dealer-toolbar-filters');
+        if (!panel || !dealerFilterToggle) return;
+        panel.hidden = !open;
+        dealerFilterToggle.closest('.dealer-list-toolbar')?.classList.toggle('filters-open', Boolean(open));
+        dealerFilterToggle.classList.toggle('active', Boolean(open));
+        dealerFilterToggle.setAttribute('aria-expanded', String(Boolean(open)));
+        if (!open) panel.querySelectorAll('details[open]').forEach(details => { details.open = false; });
+    }
+
+    function bindDealerFilters() {
+        const panel = document.getElementById('dealer-toolbar-filters');
+        if (!panel || !dealerFilterToggle) return;
+        if (!dealerFiltersInitialized) {
+            setDealerFiltersOpen(window.matchMedia('(min-width: 768px)').matches);
+            dealerFiltersInitialized = true;
+        }
+        dealerFilterToggle.onclick = () => setDealerFiltersOpen(panel.hidden);
+    }
+
     function setupEventListeners() {
         if(filterCity) filterCity.onchange = renderDealerList;
         if(filterPriceType) filterPriceType.onchange = renderDealerList;
@@ -1165,13 +1184,7 @@ document.addEventListener('DOMContentLoaded', () => {
             };
         }
 
-        if (dealerFilterToggle) {
-            dealerFilterToggle.onclick = () => {
-                const toolbar = dealerFilterToggle.closest('.dealer-list-toolbar');
-                toolbar?.classList.toggle('filters-open');
-                dealerFilterToggle.classList.toggle('active');
-            };
-        }
+        bindDealerFilters();
 
         if (dealerResetFilters) {
             dealerResetFilters.onclick = () => {
@@ -4012,6 +4025,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if(filterResponsible) filterResponsible.onchange = renderDealerList;
     if(searchBar) searchBar.oninput = renderDealerList;
 
+    bindDealerFilters();
     initApp();
     const fsListener = document.getElementById('filter-sector');
     if(fsListener) fsListener.onchange = renderDealerList;

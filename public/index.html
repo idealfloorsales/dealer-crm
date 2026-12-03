@@ -202,10 +202,10 @@
                     <option value="health_desc">Оценка: выше</option>
                     <option value="visit_desc">Давно не были</option>
                 </select>
-                <button type="button" id="dealer-filter-toggle" class="dealer-filter-toggle"><i class="bi bi-sliders2"></i> Фильтры</button>
+                <button type="button" id="dealer-filter-toggle" class="dealer-filter-toggle" aria-controls="dealer-toolbar-filters" aria-expanded="false"><i class="bi bi-sliders2"></i> Фильтры</button>
             </div>
 
-            <div class="dealer-toolbar-filters">
+            <div class="dealer-toolbar-filters" id="dealer-toolbar-filters">
                 <div class="dealer-filter-field">
                     <select id="filter-status" class="form-select"><option value="">Загрузка...</option></select>
                     <button class="dealer-filter-settings" id="btn-manage-statuses" title="Настроить статусы"><i class="bi bi-gear"></i></button>
