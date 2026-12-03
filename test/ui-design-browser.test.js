@@ -12,6 +12,63 @@ const iconRoot=path.dirname(require.resolve('bootstrap-icons/font/bootstrap-icon
 const rgb=hex=>'rgb('+hex.match(/[a-f0-9]{2}/gi).map(x=>parseInt(x,16)).join(', ')+')';
 function luminance(value){const c=value.match(/[\d.]+/g).slice(0,3).map(x=>{const n=Number(x)/255;return n<=.04045?n/12.92:((n+.055)/1.055)**2.4;});return .2126*c[0]+.7152*c[1]+.0722*c[2];}
 function ratio(a,b){const x=luminance(a),y=luminance(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05);}
+test('rendered reclamation cards keep readable product and problem text in both themes',{timeout:90000},async()=>{
+ const records=['new','closed'].map((status,i)=>({id:'claim-'+i,dealerId:'fixture-dealer',dealerName:'Дилер для проверки',
+  productName:'8EH34-711 Дуб Миндаль',description:'Проверка замка и зазоров при укладке',date:'2026-12-01',createdAt:'2026-12-01T09:00:00Z',
+  purchasedVolume:'54 м²',defectVolume:'1,8 м²',status,clientDemand:'Проверка качества',photoCount:2}));
+ const server=http.createServer(async(req,res)=>{try{
+  const url=new URL(req.url,'http://fixture');
+  if(url.pathname.startsWith('/api/')){
+   assert.equal(req.method,'GET');res.setHeader('Content-Type','application/json');
+   if(url.pathname==='/api/reclamations')return res.end(JSON.stringify(records));
+   if(url.pathname==='/api/dealers')return res.end(JSON.stringify([{id:'fixture-dealer',name:'Дилер для проверки'}]));
+   if(url.pathname==='/api/products')return res.end('[]');
+   res.statusCode=404;return res.end('{}');
+  }
+  if(url.pathname==='/reclamations.html'){
+   let html=await fsp.readFile(path.join(root,'reclamations.html'),'utf8');
+   html=html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'').replace(/<html\b/i,'<html data-crm-theme="'+url.searchParams.get('theme')+'"');
+   const scripts='<script src="/fixture-bootstrap.js"></script><script>window.CRMAuth={ready:Promise.resolve(),can:()=>false};</script><script src="/crm-calendar.js"></script><script src="/reclamations.js"></script>';
+   res.setHeader('Content-Type','text/html;charset=utf-8');return res.end(html.replace('</head>','<link rel="stylesheet" href="/ui-motion.css"></head>').replace('</body>',scripts+'</body>'));
+  }
+  const file=url.pathname==='/fixture-bootstrap.js'?bootstrapJS:path.resolve(root,'.'+url.pathname);
+  if(file!==bootstrapJS&&!file.startsWith(root+path.sep))throw Error('Invalid path');
+  res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':mime[path.extname(file)]||'application/octet-stream');res.end(await fsp.readFile(file));
+ }catch(error){res.statusCode=500;res.end(error.message);}});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));let browser;
+ try{
+  browser=await chromium.launch({executablePath:process.env.CRM_CHROME||'/usr/bin/google-chrome',headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
+  const base='http://127.0.0.1:'+server.address().port;
+  for(const width of [1366,390])for(const theme of ['light','dark']){
+   const context=await browser.newContext({viewport:{width,height:900},reducedMotion:'reduce'});
+   await context.route('**/*',route=>{
+    const u=new URL(route.request().url());if(u.origin===base)return route.continue();
+    if(u.hostname==='cdn.jsdelivr.net'&&u.pathname.includes('/bootstrap@')&&u.pathname.endsWith('/bootstrap.min.css'))return route.fulfill({path:bootstrap,contentType:'text/css'});
+    if(u.hostname==='cdn.jsdelivr.net'&&u.pathname.includes('/bootstrap-icons@')){const asset=u.pathname.split('/font/')[1];if(asset)return route.fulfill({path:path.join(iconRoot,asset)});}
+    return route.abort();
+   });
+   const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
+   await page.goto(base+'/reclamations.html?theme='+theme);await page.waitForSelector('[data-reclamation-id]');
+   assert.equal(await page.locator('[data-reclamation-id]').count(),2);
+   const cards=await page.locator('[data-reclamation-id]').evaluateAll(nodes=>nodes.map(card=>{
+    const get=selector=>{const e=card.querySelector(selector),s=getComputedStyle(e);return {color:s.color,font:parseFloat(s.fontSize)};};
+    const r=card.getBoundingClientRect();return {background:getComputedStyle(card).backgroundColor,
+     productBackground:getComputedStyle(card.querySelector('.rec-card-product')).backgroundColor,
+     title:get('.rec-card-product strong'),description:get('.rec-card-problem'),meta:get('.rec-card-product small'),left:r.left,right:r.right};
+   }));
+   for(const card of cards){
+    assert.equal(card.background,rgb(theme==='dark'?'191a1f':'ffffff'));
+    assert.equal(card.productBackground,rgb(theme==='dark'?'202126':'faf9f7'));
+    assert.ok(ratio(card.title.color,card.productBackground)>=4.5,'product title contrast');
+    assert.ok(ratio(card.description.color,card.background)>=4.5,'claim description contrast');
+    assert.ok(ratio(card.meta.color,card.productBackground)>=4.5,'purchased/defect volume contrast');
+    assert.ok(card.title.font>=14&&card.description.font>=12&&card.meta.font>=12);
+    assert.ok(card.left>=0&&card.right<=width,'card stays inside the viewport');
+   }
+   assert.deepEqual(errors,[]);await context.close();
+  }
+ }finally{if(browser)await browser.close();await new Promise(resolve=>server.close(resolve));}
+});
 test('all 15 CRM screens load in Chromium at desktop/mobile sizes and both themes; shared controls keep contrast and dimensions',{timeout:300000},async()=>{
  const server=http.createServer(async(req,res)=>{
   try{
