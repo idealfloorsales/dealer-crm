@@ -1466,6 +1466,19 @@ html:root[data-crm-theme="dark"] .product-edit-btn{
 }
 
 /* ---------- Reclamations ---------- */
+html:root[data-crm-theme="dark"] .reclamations-page .reclamation-card{
+  background:var(--dark-surface)!important;border-color:var(--dark-line)!important;
+}
+html:root[data-crm-theme="dark"] .rec-card-product{
+  background:var(--dark-surface-2)!important;color:var(--dark-text-2)!important;
+}
+html:root[data-crm-theme="dark"] .rec-card-problem{color:var(--dark-text-2)!important}
+html:root[data-crm-theme="dark"] .rec-card-foot{border-color:var(--dark-line)!important}
+html:root[data-crm-theme="dark"] .rec-number,
+html:root[data-crm-theme="dark"] .rec-card-demand{
+  background:var(--dark-surface-3)!important;color:var(--dark-text-2)!important;
+}
+html:root[data-crm-theme="dark"] .rec-filter-grid label>span{color:var(--dark-muted)!important}
 html:root[data-crm-theme="dark"] .rec-kpi,
 html:root[data-crm-theme="dark"] .rec-toolbar,
 html:root[data-crm-theme="dark"] .rec-card,
