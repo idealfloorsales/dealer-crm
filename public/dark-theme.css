@@ -767,6 +767,15 @@
 }
 
 /* Scrollbars */
+:root[data-crm-theme="dark"] .crm-toast-title{color:var(--dark-text)!important}
+:root[data-crm-theme="dark"] .crm-toast-message,
+:root[data-crm-theme="dark"] .crm-toast-close{color:var(--dark-text-2)!important}
+:root[data-crm-theme="dark"] .crm-toast-close:hover{background:var(--dark-surface-3);color:var(--dark-text)!important}
+:root[data-crm-theme="dark"] .crm-workspace-back{color:var(--dark-text-2)!important}
+:root[data-crm-theme="dark"] .crm-workspace-back:hover{color:var(--dark-text)!important}
+:root[data-crm-theme="dark"] .ig-gemini-actions a{color:var(--dark-blue)!important}
+:root[data-crm-theme="dark"] .form-select{--bs-form-select-bg-img:url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3e%3cpath fill='none' stroke='%23d5d7dc' stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='m2 5 6 6 6-6'/%3e%3c/svg%3e")}
+
 :root[data-crm-theme="dark"] *{
   scrollbar-color:#484a53 #1a1b1f;
 }

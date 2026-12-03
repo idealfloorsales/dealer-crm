@@ -1,6 +1,7 @@
 (function(root,factory){
-    const api=factory();if(typeof module==='object'&&module.exports)module.exports=api;else root.CRMSalesRadar=api;
-})(typeof globalThis!=='undefined'?globalThis:this,function(){
+    const commonJS=typeof module==='object'&&module.exports;
+    const api=factory(commonJS?require('./display-labels'):root.CRMDisplay);if(commonJS)module.exports=api;else root.CRMSalesRadar=api;
+})(typeof globalThis!=='undefined'?globalThis:this,function(labels){
     'use strict';
     const validMonth=value=>typeof value==='string'&&/^20\d{2}-(0[1-9]|1[0-2])$/.test(value);
     const amount=value=>Number.isFinite(Number(value))?Number(value):0;
@@ -87,7 +88,7 @@
                 filter==='critical'?item.comparable&&item.change<=-40+1e-9:filter==='growth'?item.comparable&&item.growth:
                 filter==='unavailable'?!item.comparable:filter==='watch'?item.comparable&&item.severity===1:
                 filter==='stable'?item.comparable&&item.severity===0&&!item.growth:true;
-            return match&&(!region||regionKey(item.dealer)===region)&&(!q||[item.dealer.name,item.dealer.city,item.dealer.region_sector,item.dealer.responsible,item.dealer.dealer_id].join(' ').toLocaleLowerCase('ru').includes(q));
+            return match&&(!region||regionKey(item.dealer)===region)&&(!q||[item.dealer.name,item.dealer.city,item.dealer.region_sector,labels.responsible(item.dealer.responsible),item.dealer.dealer_id].join(' ').toLocaleLowerCase('ru').includes(q));
         });
     }
     // Do not round a displayed -19.99% into the -20% threshold category.

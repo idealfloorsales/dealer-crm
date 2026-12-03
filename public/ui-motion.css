@@ -459,6 +459,8 @@ body.modal-open .dealer-v3-menu {
     }
 
     .dealer-form-modal .modal-dialog {
+        width: calc(100% - 16px) !important;
+        max-width: calc(100% - 16px) !important;
         height: auto !important;
         max-height: calc(100dvh - 16px) !important;
         margin: 8px !important;

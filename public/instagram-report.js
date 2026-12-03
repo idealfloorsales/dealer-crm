@@ -512,7 +512,7 @@ document.addEventListener('DOMContentLoaded', () => {
         el('stories-status').hidden=!stories?.configured;
         if(!stories?.configured)return;
         const labels={idle:'Ожидание следующего сбора',waiting:'В очереди',starting:'Запуск пакета',running:'Автоматическая проверка',
-            completed:'Цикл завершён',partial:'Цикл завершён частично',failed:'Временный сбой',quota_paused:'Лимит Apify — сбор приостановлен',auth_paused:'Требуется проверка доступа Apify'};
+            completed:'Цикл завершён',partial:'Цикл завершён частично',failed:'Временный сбой',provider_unavailable:'Сервис сбора недоступен',quota_paused:'Лимит Apify — сбор приостановлен',auth_paused:'Требуется проверка доступа Apify'};
         el('stories-state').textContent=labels[stories.state]||'Подготовка';
         const handles=new Set(rows.flatMap(r=>r.usernames||[])),cycle=(stories.accounts||[]).filter(a=>handles.has(a.username)&&stories.startedAt&&+new Date(a.checkedAt)>=+new Date(stories.startedAt));
         const verified=cycle.filter(a=>['received','no_active_stories'].includes(a.status)).length;
@@ -524,6 +524,7 @@ document.addEventListener('DOMContentLoaded', () => {
             'История сторис до включения регулярного мониторинга может быть неполной.';
         if(data.canManageConnection&&stories.costUsd!=null)el('stories-note').textContent+=' Стоимость текущего цикла: $'+Number(stories.costUsd).toFixed(3)+'.';
         if(data.canManageConnection&&stories.error)el('stories-note').textContent+=' Код проверки: '+stories.error+'.';
+        if(stories.state==='provider_unavailable')el('stories-note').textContent+=' Apify не находит настроенный сборщик сторис. Новые сторис не загружаются; ранее сохранённая история доступна. Администратору нужно проверить доступность сборщика в Apify.';
     }
     function renderConnection() {
         const state=data.connection?.state;

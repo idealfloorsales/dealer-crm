@@ -90,6 +90,7 @@ function install({mongoose,Dealer,getWorkingDealerFilter,archive,app,requireAdmi
             headers:{Authorization:'Bearer '+process.env.APIFY_TOKEN.trim(),'Content-Type':'application/json'}});
         if(!response.ok){
             const body=await response.json().catch(()=>({}));
+            if(response.status===404&&/^(?:acts|actors)\//.test(path))throw Error('actor_unavailable');
             const known=new Set([...quotaErrors,...authErrors,'max-total-charge-usd-below-minimum','actor-not-found','invalid-input','rate-limit-exceeded','too-many-requests']);
             throw Error(known.has(body.error?.type)?body.error.type:'apify_http_'+response.status);
         }
@@ -100,7 +101,8 @@ function install({mongoose,Dealer,getWorkingDealerFilter,archive,app,requireAdmi
         const allowed=usernames ? new Set(usernames):null;
         const targets=(job?.cycleTargets||usernames||[]).filter(u=>!allowed||allowed.has(u));
         const accounts=(job?.accounts||[]).filter(a=>!allowed||allowed.has(a.username));
-        return {configured:configured(),mode:'automatic',state:job?.state||'waiting',startedAt:job?.startedAt||null,
+        const unavailable=job?.state==='failed'&&!job.runId&&['apify_http_404','actor-not-found','actor_unavailable'].includes(job.error);
+        return {configured:configured(),mode:'automatic',state:unavailable?'provider_unavailable':job?.state||'waiting',startedAt:job?.startedAt||null,
             finishedAt:job?.finishedAt||null,nextRunAt:dailyNextRun(job),intervalHours:INTERVAL_HOURS,
             received:job?.received||0,rejected:job?.rejected||0,error:job?.error||'',
             costUsd:job?.costUnknown?null:job?.costUsd??null,progress:cycleProgress(accounts,targets,job?.startedAt),
@@ -149,7 +151,7 @@ function install({mongoose,Dealer,getWorkingDealerFilter,archive,app,requireAdmi
                 // Persist the launch intent before POST; never start a second run with this lease.
                 const launch=await save({$set:{state:'starting',usernames,remaining,retries:0,error:''},$unset:{runId:1,datasetId:1}});
                 if(!launch.matchedCount)return;
-                const result=await request('acts/'+ACTOR+'/runs?build=0.1.13&timeout=180&memory=256&maxTotalChargeUsd='+MAX_USD,
+                const result=await request('actors/'+ACTOR+'/runs?build=0.1.13&timeout=180&memory=256&maxTotalChargeUsd='+MAX_USD,
                     {method:'POST',body:JSON.stringify(input)});
                 if(!result.data?.id)throw Error('invalid_run_response');
                 await save({$set:{state:'running',runId:result.data.id},...release});
@@ -183,14 +185,14 @@ function install({mongoose,Dealer,getWorkingDealerFilter,archive,app,requireAdmi
         }catch(error){
             // No tokens, external response bodies, URLs or dealer names in logs.
             const safe=quotaErrors.has(error.message)||authErrors.has(error.message)||
-                /^(?:apify_http_\d{3}|max-total-charge-usd-below-minimum|actor-not-found|invalid-input|rate-limit-exceeded|too-many-requests|invalid_dataset|invalid_run_response|missing_dataset)$/.test(error.message)
+                /^(?:apify_http_\d{3}|max-total-charge-usd-below-minimum|actor-not-found|actor_unavailable|invalid-input|rate-limit-exceeded|too-many-requests|invalid_dataset|invalid_run_response|missing_dataset)$/.test(error.message)
                 ?error.message:'request_failed';
             try{
                 if(job){
                     if(activeRun&&!quotaErrors.has(safe)&&!authErrors.has(safe)&&(job.retries||0)<5){
                         await save({$set:{leaseUntil:new Date(Date.now()+(retryPause(safe)===3600000?3600000:60000)),error:safe},$inc:{retries:1}});
                     }else{
-                        await save({$set:{state:quotaErrors.has(safe)?'quota_paused':authErrors.has(safe)?'auth_paused':'failed',
+                        await save({$set:{state:quotaErrors.has(safe)?'quota_paused':authErrors.has(safe)?'auth_paused':['actor_unavailable','actor-not-found'].includes(safe)?'provider_unavailable':'failed',
                             error:safe,finishedAt:new Date(),nextRunAt:new Date(Date.now()+retryPause(safe))},...release});
                     }
                 }
