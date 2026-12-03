@@ -10,7 +10,7 @@ test('dealer filters actually collapse on desktop/mobile and delivery matches th
    const source=await fs.readFile(path.join(root,'script.js'),'utf8'),controller=source.slice(source.indexOf('    function setDealerFiltersOpen('),source.indexOf('    function setupEventListeners('));
    assert.ok(controller.includes('function bindDealerFilters'));
    const permissions=await fs.readFile(path.join(root,'permissions.js'),'utf8'),styles=permissions.slice(permissions.indexOf('    function ensureThemeStyles()'),permissions.indexOf('    function ensureMotionStyles()'));
-   const scripts='<script>'+styles+'ensureThemeStyles();window.CRMAuth={ready:Promise.resolve(),user:{id:"filter-fixture"},can:()=>true};(()=>{const dealerFilterToggle=document.getElementById("dealer-filter-toggle");let dealerFiltersInitialized=false;'+controller+'bindDealerFilters();window.filterFixture={bind:bindDealerFilters,set:setDealerFiltersOpen};})();document.getElementById("filter-city").add(new Option("Астана","astana"));document.querySelectorAll("[data-quick-count]").forEach((el,i)=>el.textContent=[130,0,3,126,126][i]);</script><script src="/delivery-conditions.js?v=fixture"></script>';
+   const scripts='<script>'+styles+'ensureThemeStyles();window.CRMAuth={ready:Promise.resolve(),user:{id:"filter-fixture"},can:()=>true};(()=>{const dealerFilterToggle=document.getElementById("dealer-filter-toggle");let dealerFiltersInitialized=false;'+controller+'bindDealerFilters();window.filterFixture={bind:bindDealerFilters,set:setDealerFiltersOpen};})();document.getElementById("filter-city").add(new Option("Астана","astana"));document.getElementById("filter-status").replaceChildren(new Option("Рабочие дилеры","working"));document.querySelectorAll("[data-quick-count]").forEach((el,i)=>el.textContent=[130,0,3,126,126][i]);</script><script src="/delivery-conditions.js?v=fixture"></script>';
    res.setHeader('Content-Type','text/html;charset=utf-8');return res.end(html.replace('</head>','<link rel="stylesheet" href="/ui-motion.css"></head>').replace('</body>',scripts+'</body>'));
   }
   const file=path.resolve(root,'.'+url.pathname);if(!file.startsWith(root+path.sep))throw Error();
@@ -51,6 +51,18 @@ test('dealer filters actually collapse on desktop/mobile and delivery matches th
 
    if(width<768)await toggle.click();
    assert.equal(await panel.isVisible(),true);
+   const statusGroup=await page.evaluate(()=>{
+    const group=document.querySelector('#dealer-toolbar-filters .dealer-filter-field'),select=group.querySelector('select'),button=group.querySelector('button');
+    const g=group.getBoundingClientRect(),s=select.getBoundingClientRect(),b=button.getBoundingClientRect(),style=getComputedStyle(select),gear=getComputedStyle(button);
+    return {leftGap:s.x-g.x,rightGap:g.right-b.right,seam:s.right-b.x,selectHeight:s.height,buttonHeight:b.height,groupHeight:g.height,selectRadius:style.borderTopRightRadius,buttonRadius:gear.borderTopLeftRadius,selectBorder:style.borderRightWidth,separator:gear.borderLeftWidth};
+   });
+   assert.ok(Math.abs(statusGroup.leftGap-1)<.1&&Math.abs(statusGroup.rightGap-1)<.1);
+   assert.ok(Math.abs(statusGroup.seam)<.1,'status and gear meet at a straight divider');
+   assert.equal(statusGroup.selectHeight,statusGroup.buttonHeight);assert.equal(statusGroup.selectHeight,statusGroup.groupHeight-2);
+   assert.equal(statusGroup.selectRadius,'0px');assert.equal(statusGroup.buttonRadius,'0px');assert.equal(statusGroup.selectBorder,'0px');assert.equal(statusGroup.separator,'1px');
+   await page.locator('#btn-manage-statuses').evaluate(button=>button.style.display='none');
+   assert.ok(await page.evaluate(()=>{const s=document.getElementById('filter-status').getBoundingClientRect(),g=document.querySelector('#dealer-toolbar-filters .dealer-filter-field').getBoundingClientRect();return Math.abs(g.right-1-s.right)<.1;}),'status fills the group when settings are hidden by permissions');
+   await page.locator('#btn-manage-statuses').evaluate(button=>button.style.removeProperty('display'));
    await page.locator('#filter-city').selectOption('astana');
    await page.locator('#filter-delivery > summary').click();
    await page.locator('#filter-delivery input[type="checkbox"]').nth(1).check();

@@ -14233,3 +14233,32 @@ body:not(.map-page) .dealer-list-toolbar {border-radius:16px!important}
     grid-template-columns:minmax(210px,1fr) minmax(0,2fr) 160px max-content;
   }
 }
+
+/* Status selection and settings share one frame, without overlapping rounded edges. */
+#dealer-toolbar-filters .dealer-filter-field {
+  display:flex;align-items:stretch;gap:0;min-width:0;
+  height:var(--crm-ui-control,42px);min-height:var(--crm-ui-control,42px);
+  border:1px solid var(--crm-ui-border,#e1ddda);
+  border-radius:var(--crm-ui-radius,11px);overflow:hidden;
+  background:var(--crm-ui-paper,#faf9f7)!important;
+}
+#dealer-toolbar-filters .dealer-filter-field > .form-select {
+  flex:1 1 0%;width:0;min-width:0;
+  height:100%!important;min-height:0!important;
+  border:0!important;border-radius:0!important;box-shadow:none!important;
+  background-color:transparent!important;
+}
+#dealer-toolbar-filters .dealer-filter-field > .dealer-filter-settings {
+  display:grid;place-items:center;flex:0 0 var(--crm-ui-control,42px);
+  width:var(--crm-ui-control,42px);min-width:var(--crm-ui-control,42px);
+  height:100%;min-height:0;padding:0;
+  border:0!important;border-left:1px solid var(--crm-ui-border,#e1ddda)!important;
+  border-radius:0!important;background:transparent!important;
+  color:var(--crm-ui-control-text,#52545a)!important;
+}
+#dealer-toolbar-filters .dealer-filter-field:focus-within {
+  border-color:#b9040a;box-shadow:0 0 0 3px rgba(185,4,10,.1);
+}
+#dealer-toolbar-filters .dealer-filter-field > .dealer-filter-settings:is(:hover,:focus-visible) {
+  background:rgba(185,4,10,.06)!important;
+}
