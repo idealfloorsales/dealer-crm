@@ -42,3 +42,21 @@ test('profile sales load distinguishes denied/failed/malformed data from a genui
  c.fetch=async()=>({ok:true,json:async()=>({not:'an array'})});assert.equal(await c.loadDealerSales({}),null);
  c.fetch=async()=>({ok:true,json:async()=>[]});assert.equal((await c.loadDealerSales({})).length,0);
 });
+
+test('every page loading a business-calendar consumer also loads the shared calendar first',()=>{
+ for(const page of fs.readdirSync('public').filter(name=>name.endsWith('.html'))){
+  const html=fs.readFileSync('public/'+page,'utf8'),scripts=[...html.matchAll(/<script\b[^>]*\bsrc=["']([^"']+)["']/gi)].map(m=>m[1].split('?')[0]);
+  for(const script of scripts){
+   if(script==='crm-calendar.js'||/^(?:https?:|\/\/)/.test(script)||!fs.existsSync('public/'+script))continue;
+   if(fs.readFileSync('public/'+script,'utf8').includes('CRMCalendar.'))assert.ok(scripts.indexOf('crm-calendar.js')>=0&&scripts.indexOf('crm-calendar.js')<scripts.indexOf(script),page+' requires calendar before '+script);
+  }
+ }
+});
+test('a profile conflict drops the tab cache; the next profile request bypasses HTTP cache',async()=>{
+ const source=fs.readFileSync('public/dealer.js','utf8'),removed=[];
+ const modal={dataset:{editSection:'notes',editRevision:'outdated'},querySelector:()=>null};
+ const c=vm.createContext({currentDealer:{},window:{CRMAuth:{can:()=>true},showToast(){}},document:{getElementById:id=>id==='dealer-profile-edit-modal'?modal:null},editValue:()=> 'draft',API_DEALERS_URL:'/api/dealers',dealerId:'fixture',profileCacheKey:'fixture-cache',sessionStorage:{removeItem:key=>removed.push(key)},fetch:async()=>({ok:false,status:409,json:async()=>({error:'conflict'})})});
+ vm.runInContext(source.slice(source.indexOf('    async function saveProfileEdit('),source.indexOf('    function setupDealerReturnNavigation(')),c);
+ await c.saveProfileEdit({preventDefault(){}});assert.deepEqual(removed,['fixture-cache']);
+ const loader=source.slice(source.indexOf('    async function loadDealerProfile('),source.indexOf('    async function loadProductCount('));assert.match(loader,/fetch\(url, \{cache:'no-store'\}\)/);
+});
