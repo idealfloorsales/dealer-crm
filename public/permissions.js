@@ -295,6 +295,7 @@
     }
 
     function logout() {
+        window.CRMFormDrafts?.clearUser();
         localStorage.removeItem('crm_token');
         localStorage.removeItem('crm_user');
         window.location.href = '/login.html';

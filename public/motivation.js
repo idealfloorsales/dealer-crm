@@ -252,12 +252,9 @@
         } catch(e){toast(e.message,'error');}
     }
 
-    function currentMonth() { return new Date().toISOString().slice(0,7); }
+    function currentMonth() { return CRMCalendar.month(); }
     function previousMonth() {
-        const d=new Date();
-        d.setDate(1);
-        d.setMonth(d.getMonth()-1);
-        return d.toISOString().slice(0,7);
+        return CRMCalendar.offsetMonth(CRMCalendar.month(), -1);
     }
 
     function payoutStatusLabel(status) {

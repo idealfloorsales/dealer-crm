@@ -16,6 +16,8 @@ document.addEventListener('DOMContentLoaded', () => {
     let fullProductCatalog = [];
     let competitorsRef = []; 
     let allDealers = [];
+    let editingDealerRevision = '';
+    let editingMatrixLoaded = false;
     let statusList = []; 
     let allTasksData = [];
     let currentMonthSales = [];
@@ -357,8 +359,8 @@ document.addEventListener('DOMContentLoaded', () => {
         return text;
     }
     const compressImage = (file, maxWidth = 1000, quality = 0.7) => new Promise((resolve, reject) => { const reader = new FileReader(); reader.readAsDataURL(file); reader.onload = event => { const img = new Image(); img.src = event.target.result; img.onload = () => { const elem = document.createElement('canvas'); let width = img.width; let height = img.height; if (width > maxWidth) { height *= maxWidth / width; width = maxWidth; } elem.width = width; elem.height = height; const ctx = elem.getContext('2d'); ctx.drawImage(img, 0, 0, width, height); resolve(elem.toDataURL('image/jpeg', quality)); }; img.onerror = error => reject(error); }; reader.onerror = error => reject(error); });
-    function createContactEntryHTML(c={}) { return `<div class="contact-entry"><input type="text" class="form-control contact-name" placeholder="Имя" value="${c.name||''}"><input type="text" class="form-control contact-position" placeholder="Должность" value="${c.position||''}"><input type="text" class="form-control contact-info" placeholder="Телефон" value="${c.contactInfo||''}"><button type="button" class="btn-remove-entry" onclick="this.closest('.contact-entry').remove()"><i class="bi bi-x-lg"></i></button></div>`; }
-    function createAddressEntryHTML(a={}) { return `<div class="address-entry"><input type="text" class="form-control address-description" placeholder="Описание" value="${a.description||''}"><input type="text" class="form-control address-city" placeholder="Город" value="${a.city||''}"><input type="text" class="form-control address-address" placeholder="Адрес" value="${a.address||''}"><button type="button" class="btn-remove-entry" onclick="this.closest('.address-entry').remove()"><i class="bi bi-x-lg"></i></button></div>`; }
+    function createContactEntryHTML(c={}) { return `<div class="contact-entry"><input type="text" class="form-control contact-name" placeholder="Имя" value="${safeAttr(c.name)}"><input type="text" class="form-control contact-position" placeholder="Должность" value="${safeAttr(c.position)}"><input type="text" class="form-control contact-info" placeholder="Телефон" value="${safeAttr(c.contactInfo)}"><button type="button" class="btn-remove-entry" onclick="this.closest('.contact-entry').remove()"><i class="bi bi-x-lg"></i></button></div>`; }
+    function createAddressEntryHTML(a={}) { return `<div class="address-entry"><input type="text" class="form-control address-description" placeholder="Описание" value="${safeAttr(a.description)}"><input type="text" class="form-control address-city" placeholder="Город" value="${safeAttr(a.city)}"><input type="text" class="form-control address-address" placeholder="Адрес" value="${safeAttr(a.address)}"><button type="button" class="btn-remove-entry" onclick="this.closest('.address-entry').remove()"><i class="bi bi-x-lg"></i></button></div>`; }
     function createVisitEntryHTML(v={}) { 
     const isCompleted = v.isCompleted ? 'true' : 'false';
     return `<div class="visit-entry">
@@ -2178,12 +2180,13 @@ document.addEventListener('DOMContentLoaded', () => {
         try {
             const [res] = await Promise.all([
                 fetch(`${API_DEALERS_URL}/${id}`),
-                fetchProductCatalog().catch(e => console.warn('Каталог недоступен', e)),
+                fetchProductCatalog().then(() => {editingMatrixLoaded = true;}).catch(e => {editingMatrixLoaded = false;console.warn('Каталог недоступен', e);}),
                 fetchCompetitorsRef().catch(e => console.warn('Справочник конкурентов недоступен', e)),
                 fetchDealerPriceLists().catch(e => console.warn('Прайсы недоступны', e))
             ]);
             if(!res.ok) throw new Error("Ошибка");
             const d = await res.json();
+            editingDealerRevision = d.editRevision || 'legacy';
             const titleEl = document.querySelector('#edit-modal .modal-title');
             if(titleEl) titleEl.textContent = 'Редактирование дилера';
             const subtitleEl = document.getElementById('edit-modal-subtitle');
@@ -2225,6 +2228,24 @@ document.addEventListener('DOMContentLoaded', () => {
             renderProductChecklist(editProductChecklist, (d.products||[]).map(p=>p.id)); editPhotosData = d.photos||[]; renderPhotoPreviews(editPhotoPreviewContainer, editPhotosData);
             const firstTabEl = document.querySelector('#editTabs button[data-bs-target="#tab-main"]'); if(firstTabEl) { const tab = new bootstrap.Tab(firstTabEl); tab.show(); }
             document.querySelectorAll('[data-field-shortcuts="edit"] button').forEach((item,index) => item.classList.toggle('active', index === 0));
+            window.CRMFormDrafts?.configure(editForm, {
+                entity: () => String(getVal('edit_db_id')),
+                capture: () => ({
+                    contacts:collectData(editContactList,'.contact-entry',[{key:'name',class:'.contact-name'},{key:'position',class:'.contact-position'},{key:'contactInfo',class:'.contact-info'}]),
+                    addresses:collectData(editAddressList,'.address-entry',[{key:'description',class:'.address-description'},{key:'city',class:'.address-city'},{key:'address',class:'.address-address'}]),
+                    pos:collectData(editPosList,'.pos-entry',[{key:'name',class:'.pos-name'},{key:'quantity',class:'.pos-quantity'}]),
+                    visits:collectData(editVisitsList,'.visit-entry',[{key:'date',class:'.visit-date'},{key:'comment',class:'.visit-comment'},{key:'isCompleted',class:'.visit-completed'}]),
+                    competitors:collectData(editCompetitorList,'.competitor-entry',[{key:'brand',class:'.competitor-brand'},{key:'collection',class:'.competitor-collection'},{key:'price_opt',class:'.competitor-price-opt'},{key:'price_retail',class:'.competitor-price-retail'}]),
+                    legal:collectLegalEntities(editLegalEntityList)
+                }),
+                restore: extra => {
+                    if (!extra) return;
+                    for (const [key,host,render] of [['contacts',editContactList,createContactEntryHTML],['addresses',editAddressList,createAddressEntryHTML],['pos',editPosList,createPosEntryHTML],['visits',editVisitsList,createVisitEntryHTML],['competitors',editCompetitorList,createCompetitorEntryHTML]]) {
+                        if (Array.isArray(extra[key])) renderList(host,extra[key].slice(0,200),render);
+                    }
+                    if (Array.isArray(extra.legal) && editLegalEntityList) { editLegalEntityList.replaceChildren(); extra.legal.slice(0,200).forEach(row => editLegalEntityList.insertAdjacentHTML('beforeend',createLegalEntityHTML(row))); }
+                }
+            });
             editModal.show();
         } catch(e){ window.showToast("Ошибка загрузки данных", "error"); console.error(e); }
     }
@@ -2240,7 +2261,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const commentLabel = document.getElementById('qv_comment_label');
         const hint = document.getElementById('qv_mode_hint');
         const submit = document.getElementById('qv_submit');
-        const today = new Date().toISOString().slice(0,10);
+        const today = CRMCalendar.day();
 
         if (dateInput) {
             if (!dateInput.value) dateInput.value = today;
@@ -2272,7 +2293,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         document.getElementById('qv_dealer_id').value = id;
         document.getElementById('qv_comment').value = '';
-        document.getElementById('qv_date').value = new Date().toISOString().slice(0,10);
+        document.getElementById('qv_date').value = CRMCalendar.day();
         if (dealerName) dealerName.textContent = dealer ? dealer.name : 'Дилер';
 
         if (preferredMode === 'completed' && completedMode) completedMode.checked = true;
@@ -2285,7 +2306,7 @@ document.addEventListener('DOMContentLoaded', () => {
     async function fetchDealers() { const response = await fetch(API_DEALERS_URL + '?view=main'); if (!response.ok) throw new Error("Не удалось загрузить список дилеров"); allDealers = await response.json(); }
     async function fetchTasks() { const response = await fetch(API_TASKS_URL); if(response.ok) allTasksData = await response.json(); else throw new Error("Ошибка задач"); }
     async function fetchCurrentMonthSales() {
-        const month = new Date().toISOString().slice(0, 7);
+        const month = CRMCalendar.month();
         const r = await fetch(`${API_SALES_URL}?month=${month}`);
         if(r.ok) currentMonthSales = await r.json();
         else throw new Error("Ошибка продаж");
@@ -3941,7 +3962,9 @@ document.addEventListener('DOMContentLoaded', () => {
             hasPersonalPlan: document.getElementById('edit_has_personal_plan').checked,
             contract: { isSigned: document.getElementById('edit_contract_signed').checked, date: getVal('edit_contract_date') }, avatarUrl: avatarToSend, contacts: collectData(editContactList, '.contact-entry', [{key:'name',class:'.contact-name'},{key:'position',class:'.contact-position'},{key:'contactInfo',class:'.contact-info'}]), additional_addresses: collectData(editAddressList, '.address-entry', [{key:'description',class:'.address-description'},{key:'city',class:'.address-city'},{key:'address',class:'.address-address'}]), pos_materials: collectData(editPosList, '.pos-entry', [{key:'name',class:'.pos-name'},{key:'quantity',class:'.pos-quantity'}]), visits: collectData(editVisitsList, '.visit-entry', [{key:'date',class:'.visit-date'},{key:'comment',class:'.visit-comment'},{key:'isCompleted',class:'.visit-completed'}]), photos: editPhotosData, competitors: collectData(editCompetitorList, '.competitor-entry', [{key:'brand',class:'.competitor-brand'},{key:'collection',class:'.competitor-collection'},{key:'price_opt',class:'.competitor-price-opt'},{key:'price_retail',class:'.competitor-price-retail'}]) 
         }; 
-        try { const updateRes = await fetch(`${API_DEALERS_URL}/${id}`, { method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify(data)}); if(!updateRes.ok) throw new Error("Не удалось сохранить карточку дилера"); if(window.CRMAuth && CRMAuth.can('can_edit_matrix')) await saveProducts(id, getSelectedProductIds('edit-product-checklist')); const viewState = captureDealerViewState(); editModal.hide(); window.showToast("Изменения сохранены!"); await initApp({ preserveDealerView:true, viewState }); } catch (e) { window.showToast("Ошибка сохранения", "error"); } finally { isSaving = false; if(btn) { btn.disabled = false; btn.innerHTML = oldText; } } });
+        data._editRevision = editingDealerRevision;
+        if (editingMatrixLoaded && window.CRMAuth?.can('can_edit_matrix')) data._productIds = getSelectedProductIds('edit-product-checklist');
+        try { const updateRes = await fetch(`${API_DEALERS_URL}/${id}`, { method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify(data)}); if(!updateRes.ok) { const errorData = await updateRes.json().catch(() => ({})); throw new Error(errorData.error || "Не удалось сохранить карточку дилера"); } const viewState = captureDealerViewState(); window.CRMFormDrafts?.saved(editForm); editModal.hide(); window.showToast("Изменения сохранены!"); await initApp({ preserveDealerView:true, viewState }); } catch (e) { window.showToast(e.message || "Ошибка сохранения", "error"); } finally { isSaving = false; if(btn) { btn.disabled = false; btn.innerHTML = oldText; } } });
     if(qvForm) qvForm.addEventListener('submit', async (e) => {
         e.preventDefault();
         if (isSaving) return;
@@ -3953,7 +3976,7 @@ document.addEventListener('DOMContentLoaded', () => {
         isSaving = true;
         const id = document.getElementById('qv_dealer_id').value;
         const comment = document.getElementById('qv_comment').value.trim();
-        const date = document.getElementById('qv_date').value || new Date().toISOString().slice(0,10);
+        const date = document.getElementById('qv_date').value || CRMCalendar.day();
         const mode = qvForm.querySelector('input[name="qv_mode"]:checked')?.value || 'plan';
         const isCompleted = mode === 'completed';
         const btn = document.getElementById('qv_submit');

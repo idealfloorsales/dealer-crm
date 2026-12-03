@@ -1,0 +1,15 @@
+# Daily-operation data integrity
+
+Dealer editing uses `editRevision`: every Mongoose save/update rotates the token, full/profile reads return it, and PUT/PATCH require `_editRevision`. The write checks this token atomically. Pre-existing documents without a token use `legacy` exactly once. Outdated editors receive 409, missing tokens 428. The dealer form and its selected exhibition products are saved together. Permission and dealer-scope checks remain mandatory. Raw administrative migrations that modify dealer data must rotate `editRevision` too.
+
+Dealer IF codes use an atomic MongoDB counter and a separate unique claim for ordinary creates. Existing branch duplicates are preserved; intentional cloning is allowed only from an accessible source and reuses that source's code. Failed creates release only their own claim. Reserved but unused numbers may leave gaps; codes are identifiers, not gapless document numbering.
+
+Every workshop mutation is staged inside a MongoDB transaction. Mongoose 8.5+ with transaction AsyncLocalStorage enlists the existing model operations; transaction bodies use sequential queries. Stock, movements, production/memo records and a request receipt commit together. A failure aborts all writes. Replica set or sharded MongoDB is required; there is no nontransactional fallback. `readyz.storageTransactionsReady` reports detected topology support without writing business data.
+
+Workshop writes require `Idempotency-Key`. The browser retains an uncertain key per employee/method/endpoint in session storage and shares identical in-flight submissions. A successful response clears it; a dropped response or server error keeps it for retry. A committed receipt is replayed, so an uncertain retry cannot repeat a stock movement. A changed body using the same committed key is rejected for journal review. Old open workshop tabs must refresh before writing. Receipts are durable; do not remove them without an explicit retry-retention policy.
+
+Business-day/month defaults use Asia/Almaty instead of UTC. UTC arithmetic for date-only validation and offsets is retained. Profile sales distinguish unavailable data from a genuine empty result; unavailable sales suppress scores/trends and offer retry.
+
+Dealer and workshop forms protect unsaved input and store text drafts in per-user/per-tab session storage. Recovery applies changed fields only. If a changed field or repeated list differs on the server, the draft is shown for comparison rather than applied over the newer value. Record identities and server revision tokens are not restored. Attachments are not stored; the UI explicitly asks to reselect them after reload. Confirmed successful saves clear the draft, logout clears this tab's drafts. Closing the tab or clearing browser storage destroys session drafts: they are not a substitute for a server save or backup.
+
+Tests include a disposable replica set for rollback, replay, parallel stock writes, legacy/stale dealer edits and parallel code reservations; DOM/browser tests cover draft recovery, conflicts, discard guards and unavailable sales. Tests never connect to production MongoDB.

@@ -29,10 +29,10 @@ document.addEventListener('DOMContentLoaded', () => {
         const d = new Date(value);
         return Number.isNaN(d.getTime()) ? '—' : d.toLocaleDateString('ru-RU', { day:'2-digit', month:'2-digit', year:'2-digit' });
     };
-    const todayValue = () => new Date().toISOString().slice(0,10);
+    const todayValue = () => CRMCalendar.day();
     const dateInputValue = value => {
         const d = value ? new Date(value) : null;
-        return d && !Number.isNaN(d.getTime()) ? d.toISOString().slice(0,10) : todayValue();
+        return d && !Number.isNaN(d.getTime()) ? CRMCalendar.day(value) : todayValue();
     };
     const toast = (message, type = 'success') => window.showToast ? window.showToast(message, type) : alert(message);
 
@@ -91,7 +91,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     function hideModal(name) {
         const el = $(modalIds[name]);
-        if (el) bootstrap.Modal.getOrCreateInstance(el).hide();
+        if (el) { window.CRMFormDrafts?.saved(el.querySelector('form')); bootstrap.Modal.getOrCreateInstance(el).hide(); }
     }
 
     document.querySelectorAll('[data-open-workshop]').forEach(btn => {
@@ -109,7 +109,7 @@ document.addEventListener('DOMContentLoaded', () => {
         try {
             if (window.CRMAuth?.ready) await CRMAuth.ready;
             if (window.CRMAuth && !CRMAuth.can('can_view_workshop')) return;
-            const response = await fetch(API + '/bootstrap');
+            const response = await CRMWorkshopRequest(API + '/bootstrap');
             if (!response.ok) throw new Error('Не удалось загрузить данные цеха');
             const data = await response.json();
             Object.keys(state).forEach(key => { if (Object.prototype.hasOwnProperty.call(data, key)) state[key] = data[key]; });
@@ -868,7 +868,7 @@ document.addEventListener('DOMContentLoaded', () => {
             subtitle='Приходы, производство, выдачи, возвраты, списания и корректировки';
             let movements=state.movements;
             try {
-                const response=await fetch(API+'/movements?limit=500');
+                const response=await CRMWorkshopRequest(API+'/movements?limit=500');
                 if (response.ok) movements=await response.json();
             } catch (_) {}
             const rows=movements.map(item=>[
@@ -887,7 +887,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function logWorkshopPrint(type,referenceId='',title='') {
-        fetch(API+'/print-log',{
+        CRMWorkshopRequest(API+'/print-log',{
             method:'POST',
             headers:{'Content-Type':'application/json'},
             body:JSON.stringify({type,referenceId,title}),
@@ -1394,7 +1394,7 @@ document.addEventListener('DOMContentLoaded', () => {
         button.disabled = true;
         button.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Принимаем…';
         try {
-            const createResponse = await fetch(API + '/memos', {
+            const createResponse = await CRMWorkshopRequest(API + '/memos', {
                 method:'POST',
                 headers:{'Content-Type':'application/json'},
                 body:JSON.stringify(payload)
@@ -1410,7 +1410,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 checked:true,
                 discrepancyReason:''
             }));
-            const receiveResponse = await fetch(API + '/memos/' + encodeURIComponent(memoId) + '/receive', {
+            const receiveResponse = await CRMWorkshopRequest(API + '/memos/' + encodeURIComponent(memoId) + '/receive', {
                 method:'POST',
                 headers:{'Content-Type':'application/json'},
                 body:JSON.stringify({
@@ -1455,7 +1455,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const product = productById(productId);
         if (!product) return;
         try {
-            const response = await fetch(API + '/recipes', {
+            const response = await CRMWorkshopRequest(API + '/recipes', {
                 method:'POST',
                 headers:{'Content-Type':'application/json'},
                 body:JSON.stringify({
@@ -1593,7 +1593,7 @@ document.addEventListener('DOMContentLoaded', () => {
             discrepancyReason: row.querySelector('.ws-receipt-reason-input')?.value || ''
         }));
         try {
-            const response = await fetch(`${API}/memos/${encodeURIComponent(memoId)}/receive`, {
+            const response = await CRMWorkshopRequest(`${API}/memos/${encodeURIComponent(memoId)}/receive`, {
                 method:'POST',
                 headers:{'Content-Type':'application/json'},
                 body:JSON.stringify({ date:$('ws-receipt-date').value, note:$('ws-receipt-note').value, lines })
@@ -1873,7 +1873,7 @@ document.addEventListener('DOMContentLoaded', () => {
         let completed=0;
         try{
             for(const line of lines){
-                const response=await fetch(API+'/dealer-movement',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+                const response=await CRMWorkshopRequest(API+'/dealer-movement',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
                     dealerId:$('ws-dealer-id').value,recipeId:line.recipeId,qty:line.qty,
                     action:$('ws-dealer-action').value,returnCondition:$('ws-dealer-condition').value,
                     date:$('ws-dealer-date').value,reason:$('ws-dealer-reason').value,note:$('ws-dealer-note').value
@@ -2393,7 +2393,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     async function send(url,method,payload,success,modalName){
         try{
-            const response=await fetch(url,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+            const response=await CRMWorkshopRequest(url,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
             const data=await response.json().catch(()=>({}));
             if(!response.ok)throw new Error(data.error||'Ошибка операции');
             if(modalName)hideModal(modalName);toast(success,'success');await load();
@@ -2451,4 +2451,16 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     load();
+    window.CRMFormDrafts?.configure($('ws-memo-form'), {
+        entity: () => editingMemoId || 'new',
+        ignore:'#ws-memo-product-list',
+        capture: () => ({memo:[...memoDraft.entries()]}),
+        restore: extra => { if (Array.isArray(extra?.memo)) { memoDraft.clear(); extra.memo.slice(0,1000).forEach(([id,row])=>memoDraft.set(String(id),row)); renderMemoProductPicker(); } }
+    });
+    window.CRMFormDrafts?.configure($('ws-opening-form'), {
+        ignore:'#ws-opening-lines',
+        capture: () => ({opening:[...openingDraft.entries()]}),
+        restore: extra => { if (Array.isArray(extra?.opening)) { openingDraft.clear(); extra.opening.slice(0,1000).forEach(([id,qty])=>openingDraft.set(String(id),qty)); renderOpeningLines(); } }
+    });
+
 });

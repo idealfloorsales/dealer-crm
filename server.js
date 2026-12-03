@@ -1,5 +1,8 @@
 const express = require('express');
 const mongoose = require('mongoose');
+mongoose.set('transactionAsyncLocalStorage', true);
+const CRMCalendar = require('./public/crm-calendar');
+const dealerIntegrity = require('./server/dealer-integrity');
 const cors = require('cors');
 const compression = require('compression');
 const helmet = require('helmet');
@@ -20,6 +23,7 @@ const PORT = process.env.PORT || 3000;
 app.set('trust proxy', 1);
 
 let appReady = false;
+let storageTransactionsReady = null;
 let shuttingDown = false;
 let serverInstance = null;
 let dbReconnectTimer = null;
@@ -89,7 +93,7 @@ app.use(cors({
         return callback(null, false);
     },
     methods: ['GET','POST','PUT','PATCH','DELETE','OPTIONS'],
-    allowedHeaders: ['Content-Type','Authorization'],
+    allowedHeaders: ['Content-Type','Authorization','Idempotency-Key'],
     maxAge: 86400
 }));
 app.use(compression());
@@ -100,6 +104,7 @@ function healthPayload() {
         ok: appReady && dbState === 1 && !shuttingDown,
         ready: appReady,
         shuttingDown,
+        storageTransactionsReady,
         db: dbState === 1 ? 'connected'
             : dbState === 2 ? 'connecting'
             : dbState === 3 ? 'disconnecting'
@@ -1495,7 +1500,13 @@ motivationSchemeSchema.index({ active:1, validFrom:1, validTo:1, name:1 });
 const MotivationScheme = mongoose.model('MotivationScheme', motivationSchemeSchema);
 
 const dealerSchema = new mongoose.Schema({ dealer_id: String, name: String, price_type: String, price_list: { type: mongoose.Schema.Types.ObjectId, ref: 'PriceList', default: null }, motivation_scheme: { type: mongoose.Schema.Types.ObjectId, ref: 'MotivationScheme', default: null }, city: String, address: String, contacts: [contactSchema], bonuses: String, photos: [photoSchema], legal_entities: [dealerLegalEntitySchema], contract: { isSigned: Boolean, date: String }, region_sector: String, hasPersonalPlan: { type: Boolean, default: false }, delivery: String, website: String, instagram: String, additional_addresses: [additionalAddressSchema], pos_materials: [posMaterialSchema], visits: [visitSchema], products: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Product' }], latitude: Number, longitude: Number, geoUpdatedAt: Date, geoSource: String, status: { type: String, default: 'standard' }, avatarUrl: String, competitors: [competitorSchema], responsible: String, responsibleUserId: String, responsibleAssignmentSource: String }, { timestamps: true });
+dealerIntegrity.installRevision(dealerSchema);
 const Dealer = mongoose.model('Dealer', dealerSchema);
+const DealerCodeCounter = mongoose.model('DealerCodeCounter', new mongoose.Schema({_id:String,value:{type:Number,default:0}}));
+const DealerCodeClaim = mongoose.model('DealerCodeClaim', new mongoose.Schema({_id:String,owner:String}));
+const dealerCodes = dealerIntegrity.createCodeAllocator({Dealer,Counter:DealerCodeCounter,Claim:DealerCodeClaim});
+const WorkshopRequestReceipt = mongoose.model('WorkshopRequestReceipt', new mongoose.Schema({_id:String,fingerprint:String,status:Number,response:mongoose.Schema.Types.Mixed},{timestamps:true}));
+const workshopAtomic = require('./server/workshop-atomic').createWorkshopAtomic({connection:mongoose.connection,Receipt:WorkshopRequestReceipt});
 
 
 const priceListRowSchema = new mongoose.Schema({
@@ -2010,6 +2021,7 @@ async function migrateDealerCanonicalFields() {
         }
 
         if (changed) {
+            set.editRevision = crypto.randomUUID();
             if (Object.keys(set).length) update.$set = set;
             if (!Object.keys(update.$unset).length) delete update.$unset;
             await collection.updateOne({ _id: doc._id }, update);
@@ -2042,6 +2054,8 @@ async function connectToDB() {
             }
 
             console.log('MongoDB Connected');
+            const storageHello = await mongoose.connection.db.admin().command({hello:1});
+            storageTransactionsReady = Boolean(storageHello.setName || storageHello.msg === 'isdbgrid');
             await migrateDealerCanonicalFields();
             await seedStatuses();
             await seedUsers();
@@ -3046,21 +3060,7 @@ function escapeRegexLiteral(value) {
     return String(value || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-async function nextDealerCode() {
-    const rows = await Dealer.find({ dealer_id: { $regex: /^IF\d+$/i } }).select('dealer_id').lean();
-    let max = 0;
-    rows.forEach(row => {
-        const match = String(row.dealer_id || '').trim().match(/^IF(\d+)$/i);
-        if (match) max = Math.max(max, Number(match[1]) || 0);
-    });
-    let next = max + 1;
-    let code = 'IF' + String(next).padStart(3,'0');
-    while (await Dealer.exists({ dealer_id: new RegExp('^' + escapeRegexLiteral(code) + '$','i') })) {
-        next += 1;
-        code = 'IF' + String(next).padStart(3,'0');
-    }
-    return code;
-}
+async function nextDealerCode() { return dealerCodes.next(); }
 
 app.get('/api/dealers', requireAnyPermission('can_view_dealers', 'can_view_map', 'can_view_sales', 'can_view_competitors', 'can_view_reclamations'), async (req, res) => {
     try {
@@ -3115,6 +3115,7 @@ app.get('/api/dealers/:id', requirePermission('can_view_dealers'), async (req, r
         }
         const d = await query.lean();
         if (!d) return res.status(404).json({ error: 'Дилер не найден' });
+        d.editRevision = dealerIntegrity.clientRevision(d);
         if (req.query.view === 'profile') {
             const original=d.avatarUrl;
             d.avatarUrl=await previewDataUrl(original,320);
@@ -3147,6 +3148,8 @@ app.get('/api/dealers/:id/photos', requirePermission('can_view_dealers'), async 
     }
 });
 app.post('/api/dealers', requirePermission('can_create_dealer'), async (req, res) => {
+    let codeClaim = null;
+    let dealerSaved = false;
     try {
         const scope = getUserScope(req);
         const isClone = Boolean(req.body && req.body._cloneSourceId);
@@ -3157,7 +3160,10 @@ app.post('/api/dealers', requirePermission('can_create_dealer'), async (req, res
 
         payload.dealer_id = String(payload.dealer_id || '').trim().toUpperCase();
         if (!payload.dealer_id) payload.dealer_id = await nextDealerCode();
-        if (!isClone) {
+        const sourceDealer = isClone ? await Dealer.findOne({_id:req.body._cloneSourceId,...getDealerFilter(req)}).select('dealer_id').lean() : null;
+        if (isClone && !sourceDealer) return res.status(404).json({error:'Исходный дилер не найден'});
+        const reuseCode = isClone && String(sourceDealer.dealer_id || '').toUpperCase() === payload.dealer_id;
+        if (!reuseCode) {
             const existingId = await Dealer.exists({ dealer_id:new RegExp('^'+escapeRegexLiteral(payload.dealer_id)+'$','i') });
             if (existingId) return res.status(409).json({ error:'Дилер с ID '+payload.dealer_id+' уже существует' });
         }
@@ -3172,10 +3178,17 @@ app.post('/api/dealers', requirePermission('can_create_dealer'), async (req, res
             payload.responsibleAssignmentSource = 'duplicate';
         }
 
+        if (!reuseCode) {
+            const owner = crypto.randomUUID();
+            if (!await dealerCodes.claim(payload.dealer_id, owner)) return res.status(409).json({error:'Этот код дилера уже занят. Получите новый код.'});
+            codeClaim = {code:payload.dealer_id,owner};
+        }
         const d = new Dealer(payload);
         await d.save();
+        dealerSaved = true;
         res.status(201).json(convertToClient(d));
-    } catch (e) { res.status(500).json({ error:e.message }); }
+    } catch (e) { res.status(500).json({ error:'Не удалось создать дилера. Проверьте данные и повторите.' }); }
+    finally { if (codeClaim && !dealerSaved) await dealerCodes.release(codeClaim.code,codeClaim.owner).catch(()=>{}); }
 });
 app.post('/api/dealers/:id/visits', requirePermission('can_manage_visits'), async (req, res) => {
     try {
@@ -3183,7 +3196,7 @@ app.post('/api/dealers/:id/visits', requirePermission('can_manage_visits'), asyn
         if (!dealer) return res.status(404).json({ error: 'Дилер не найден' });
 
         const visit = {
-            date: req.body.date || new Date().toISOString().slice(0, 10),
+            date: req.body.date || CRMCalendar.day(),
             comment: String(req.body.comment || '').trim(),
             isCompleted: req.body.isCompleted !== false
         };
@@ -3222,41 +3235,9 @@ app.put('/api/dealers/:id/visits/:index', requirePermission('can_manage_visits')
     } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-app.put('/api/dealers/:id', requirePermission('can_edit_dealer'), async (req, res) => {
-    try {
-        const payload = canonicalDealerPayload(req.body);
-        if (Object.prototype.hasOwnProperty.call(payload,'dealer_id')) {
-            payload.dealer_id = String(payload.dealer_id || '').trim().toUpperCase();
-        }
-        if (req.user.role === 'manager' && !isGlobalViewer(req)) {
-            delete payload.responsibleUserId;
-            delete payload.responsibleAssignmentSource;
-            if (req.user.scope === 'astana') payload.responsible = 'regional_astana';
-            if (req.user.scope === 'regions') payload.responsible = 'regional_regions';
-        }
-        const updated = await Dealer.findOneAndUpdate({ _id:req.params.id, ...getDealerFilter(req) }, payload, { new:true });
-        if (!updated) return res.status(404).json({ error:'Дилер не найден' });
-        res.json({status:'ok'});
-    } catch (e) { res.status(500).json({ error:e.message }); }
-});
-
-app.patch('/api/dealers/:id', requirePermission('can_edit_dealer'), async (req, res) => {
-    try {
-        const payload = canonicalDealerPayload(req.body);
-        if (Object.prototype.hasOwnProperty.call(payload,'dealer_id')) {
-            payload.dealer_id = String(payload.dealer_id || '').trim().toUpperCase();
-        }
-        if (req.user.role === 'manager' && !isGlobalViewer(req)) {
-            delete payload.responsibleUserId;
-            delete payload.responsibleAssignmentSource;
-            if (req.user.scope === 'astana') payload.responsible = 'regional_astana';
-            if (req.user.scope === 'regions') payload.responsible = 'regional_regions';
-        }
-        const updated = await Dealer.findOneAndUpdate({ _id:req.params.id, ...getDealerFilter(req) }, { $set:payload }, { new:true }).lean();
-        if (!updated) return res.status(404).json({ error:'Дилер не найден' });
-        res.json({status:'ok'});
-    } catch (e) { res.status(500).json({ error:e.message }); }
-});
+const updateDealerSafely = dealerIntegrity.createDealerUpdater({Dealer,Product,canonicalDealerPayload,getDealerFilter,isGlobalViewer,hasPermission,activeProductFilter});
+app.put('/api/dealers/:id', requirePermission('can_edit_dealer'), updateDealerSafely);
+app.patch('/api/dealers/:id', requirePermission('can_edit_dealer'), updateDealerSafely);
 app.delete('/api/dealers/:id', requirePermission('can_delete_dealer'), async (req, res) => { try { await Dealer.findOneAndDelete({ _id: req.params.id, ...getDealerFilter(req) }); res.json({status:'deleted'}); } catch (e) { res.status(500).json({ error: e.message }); } });
 app.get('/api/dealers/:id/products', requireAnyPermission('can_view_dealers', 'can_view_products'), async (req, res) => {
     const d = await Dealer.findOne({ _id:req.params.id, ...getDealerFilter(req) }).populate({path:'products',match:activeProductFilter()});
@@ -5832,16 +5813,17 @@ async function syncWorkshopPosToDealer(dealerId, recipeId) {
     await dealer.save();
 }
 
-app.post('/api/workshop/print-log', requirePermission('can_view_workshop'), async (req, res) => {
+app.post('/api/workshop/print-log', requirePermission('can_view_workshop'), workshopAtomic(async (req, res) => {
     try {
         const type=String(req.body?.type||'report').trim().slice(0,60);
         const referenceId=String(req.body?.referenceId||'').trim().slice(0,120);
         const title=String(req.body?.title||'Документ цеха').trim().slice(0,180);
         res.json({status:'logged',type,referenceId,title});
     } catch(e) {
+        if (e?.hasErrorLabel?.('TransientTransactionError')) throw e;
         res.status(500).json({error:e.message});
     }
-});
+}));
 
 app.get('/api/workshop/bootstrap', requirePermission('can_view_workshop'), async (req, res) => {
     try {
@@ -5943,7 +5925,7 @@ app.get('/api/workshop/movements', requirePermission('can_view_workshop'), async
     }
 });
 
-app.post('/api/workshop/materials', requirePermission('can_manage_workshop'), async (req, res) => {
+app.post('/api/workshop/materials', requirePermission('can_manage_workshop'), workshopAtomic(async (req, res) => {
     try {
         const item = new WorkshopMaterial({
             code: String(req.body.code || '').trim(),
@@ -5961,11 +5943,12 @@ app.post('/api/workshop/materials', requirePermission('can_manage_workshop'), as
         await item.save();
         res.status(201).json(convertToClient(item));
     } catch (e) {
+        if (e?.hasErrorLabel?.('TransientTransactionError')) throw e;
         res.status(500).json({ error: e.message });
     }
-});
+}));
 
-app.put('/api/workshop/materials/:id', requirePermission('can_manage_workshop'), async (req, res) => {
+app.put('/api/workshop/materials/:id', requirePermission('can_manage_workshop'), workshopAtomic(async (req, res) => {
     try {
         const payload = {
             code: String(req.body.code || '').trim(),
@@ -5982,30 +5965,30 @@ app.put('/api/workshop/materials/:id', requirePermission('can_manage_workshop'),
         if (!item) return res.status(404).json({ error: 'Материал не найден' });
         res.json(convertToClient(item));
     } catch (e) {
+        if (e?.hasErrorLabel?.('TransientTransactionError')) throw e;
         res.status(500).json({ error: e.message });
     }
-});
+}));
 
-app.delete('/api/workshop/materials/:id', requireIsAdmin, async (req, res) => {
+app.delete('/api/workshop/materials/:id', requireIsAdmin, workshopAtomic(async (req, res) => {
     try {
         const item = await WorkshopMaterial.findById(req.params.id);
         if (!item) return res.status(404).json({ error: 'Материал не найден' });
 
-        const [movementUsed, recipeUsed] = await Promise.all([
-            WorkshopMovement.exists({ material: item._id }),
-            WorkshopRecipe.exists({ 'materials.material': item._id })
-        ]);
+        const movementUsed = await WorkshopMovement.exists({ material: item._id });
+        const recipeUsed = await WorkshopRecipe.exists({ 'materials.material': item._id });
         if (movementUsed || recipeUsed) {
             return res.status(400).json({ error: 'Материал уже используется в истории или рецептурах. Его можно отредактировать/деактивировать, но не удалить.' });
         }
         await WorkshopMaterial.deleteOne({ _id: item._id });
         res.json({ status: 'ok' });
     } catch (e) {
+        if (e?.hasErrorLabel?.('TransientTransactionError')) throw e;
         res.status(400).json({ error: e.message });
     }
-});
+}));
 
-app.post('/api/workshop/material-movement', requirePermission('can_manage_workshop'), async (req, res) => {
+app.post('/api/workshop/material-movement', requirePermission('can_manage_workshop'), workshopAtomic(async (req, res) => {
     try {
         const materialId = req.body.materialId;
         const qty = Math.abs(workshopNumber(req.body.qty));
@@ -6028,11 +6011,12 @@ app.post('/api/workshop/material-movement', requirePermission('can_manage_worksh
         });
         res.status(201).json({ material: convertToClient(material), movement: convertToClient(movement) });
     } catch (e) {
+        if (e?.hasErrorLabel?.('TransientTransactionError')) throw e;
         res.status(400).json({ error: e.message });
     }
-});
+}));
 
-app.post('/api/workshop/recipes', requirePermission('can_manage_workshop'), async (req, res) => {
+app.post('/api/workshop/recipes', requirePermission('can_manage_workshop'), workshopAtomic(async (req, res) => {
     try {
         if(req.body?.productId && !await Product.exists(activeProductFilter({_id:req.body.productId})))
             return res.status(400).json({error:'Позиция находится в архиве или не найдена. Восстановите её в Матрице.'});
@@ -6063,11 +6047,12 @@ app.post('/api/workshop/recipes', requirePermission('can_manage_workshop'), asyn
         await recipe.save();
         res.status(201).json(convertToClient(recipe));
     } catch (e) {
+        if (e?.hasErrorLabel?.('TransientTransactionError')) throw e;
         res.status(500).json({ error: e.message });
     }
-});
+}));
 
-app.put('/api/workshop/recipes/:id', requirePermission('can_manage_workshop'), async (req, res) => {
+app.put('/api/workshop/recipes/:id', requirePermission('can_manage_workshop'), workshopAtomic(async (req, res) => {
     try {
         if(req.body?.productId && !await Product.exists(activeProductFilter({_id:req.body.productId})))
             return res.status(400).json({error:'Позиция находится в архиве или не найдена. Восстановите её в Матрице.'});
@@ -6098,33 +6083,33 @@ app.put('/api/workshop/recipes/:id', requirePermission('can_manage_workshop'), a
         if (!recipe) return res.status(404).json({ error: 'Рецептура не найдена' });
         res.json(convertToClient(recipe));
     } catch (e) {
+        if (e?.hasErrorLabel?.('TransientTransactionError')) throw e;
         res.status(500).json({ error: e.message });
     }
-});
+}));
 
-app.delete('/api/workshop/recipes/:id', requireIsAdmin, async (req, res) => {
+app.delete('/api/workshop/recipes/:id', requireIsAdmin, workshopAtomic(async (req, res) => {
     try {
         const recipe = await WorkshopRecipe.findById(req.params.id);
         if (!recipe) return res.status(404).json({ error: 'Рецептура не найдена' });
 
-        const [productionUsed, movementUsed, dealerUsed, componentUsed, memoUsed] = await Promise.all([
-            WorkshopProduction.exists({ recipe: recipe._id }),
-            WorkshopMovement.exists({ recipe: recipe._id }),
-            WorkshopDealerAsset.exists({ recipe: recipe._id, qty: { $gt: 0 } }),
-            WorkshopRecipe.exists({ 'components.recipe': recipe._id }),
-            WorkshopMemo.exists({ 'lines.recipe': recipe._id })
-        ]);
+        const productionUsed = await WorkshopProduction.exists({ recipe: recipe._id });
+        const movementUsed = await WorkshopMovement.exists({ recipe: recipe._id });
+        const dealerUsed = await WorkshopDealerAsset.exists({ recipe: recipe._id, qty: { $gt: 0 } });
+        const componentUsed = await WorkshopRecipe.exists({ 'components.recipe': recipe._id });
+        const memoUsed = await WorkshopMemo.exists({ 'lines.recipe': recipe._id });
         if (productionUsed || movementUsed || dealerUsed || componentUsed || memoUsed || Math.abs(Number(recipe.stockQty) || 0) > 0.0001) {
             return res.status(400).json({ error: 'Рецептура уже участвует в учёте. Её можно редактировать или деактивировать, но нельзя удалить без нарушения истории.' });
         }
         await WorkshopRecipe.deleteOne({ _id: recipe._id });
         res.json({ status: 'ok' });
     } catch (e) {
+        if (e?.hasErrorLabel?.('TransientTransactionError')) throw e;
         res.status(400).json({ error: e.message });
     }
-});
+}));
 
-app.post('/api/workshop/memos', requirePermission('can_manage_workshop'), async (req, res) => {
+app.post('/api/workshop/memos', requirePermission('can_manage_workshop'), workshopAtomic(async (req, res) => {
     try {
         let number = String(req.body.number || '').trim();
         const inputLines = Array.isArray(req.body.lines) ? req.body.lines : [];
@@ -6218,12 +6203,13 @@ app.post('/api/workshop/memos', requirePermission('can_manage_workshop'), async 
             .lean();
         res.status(201).json(convertToClient(populated));
     } catch (e) {
+        if (e?.hasErrorLabel?.('TransientTransactionError')) throw e;
         if (e && e.code === 11000) return res.status(400).json({ error: 'Служебная записка с таким номером уже существует' });
         res.status(400).json({ error: e.message });
     }
-});
+}));
 
-app.put('/api/workshop/memos/:id', requirePermission('can_manage_workshop'), async (req, res) => {
+app.put('/api/workshop/memos/:id', requirePermission('can_manage_workshop'), workshopAtomic(async (req, res) => {
     try {
         const memo = await WorkshopMemo.findById(req.params.id);
         if (!memo) return res.status(404).json({ error: 'Служебная записка не найдена' });
@@ -6303,11 +6289,12 @@ app.put('/api/workshop/memos/:id', requirePermission('can_manage_workshop'), asy
             .lean();
         res.json(convertToClient(populated));
     } catch (e) {
+        if (e?.hasErrorLabel?.('TransientTransactionError')) throw e;
         res.status(400).json({ error: e.message });
     }
-});
+}));
 
-app.delete('/api/workshop/memos/:id', requireIsAdmin, async (req, res) => {
+app.delete('/api/workshop/memos/:id', requireIsAdmin, workshopAtomic(async (req, res) => {
     try {
         const memo = await WorkshopMemo.findById(req.params.id);
         if (!memo) return res.status(404).json({ error: 'Служебная записка не найдена' });
@@ -6319,11 +6306,12 @@ app.delete('/api/workshop/memos/:id', requireIsAdmin, async (req, res) => {
         await WorkshopMemo.deleteOne({ _id: memo._id });
         res.json({ status: 'ok' });
     } catch (e) {
+        if (e?.hasErrorLabel?.('TransientTransactionError')) throw e;
         res.status(400).json({ error: e.message });
     }
-});
+}));
 
-app.post('/api/workshop/memos/:id/receive', requirePermission('can_manage_workshop'), async (req, res) => {
+app.post('/api/workshop/memos/:id/receive', requirePermission('can_manage_workshop'), workshopAtomic(async (req, res) => {
     try {
         const memo = await WorkshopMemo.findById(req.params.id);
         if (!memo) return res.status(404).json({ error: 'Служебная записка не найдена' });
@@ -6438,17 +6426,18 @@ app.post('/api/workshop/memos/:id/receive', requirePermission('can_manage_worksh
             memo: convertToClient(populated)
         });
     } catch (e) {
+        if (e?.hasErrorLabel?.('TransientTransactionError')) throw e;
         res.status(400).json({ error: e.message });
     }
-});
+}));
 
-app.post('/api/workshop/laminate-receipt', requirePermission('can_manage_workshop'), async (req, res) => {
+app.post('/api/workshop/laminate-receipt', requirePermission('can_manage_workshop'), workshopAtomic(async (req, res) => {
     return res.status(400).json({
         error: 'Одиночный приход отключен. Ламинат принимается только целыми упаковками по многострочной служебной записке.'
     });
-});
+}));
 
-app.post('/api/workshop/production', requirePermission('can_manage_workshop'), async (req, res) => {
+app.post('/api/workshop/production', requirePermission('can_manage_workshop'), workshopAtomic(async (req, res) => {
     try {
         const recipe = await WorkshopRecipe.findById(req.body.recipeId)
             .populate('product')
@@ -6602,11 +6591,12 @@ app.post('/api/workshop/production', requirePermission('can_manage_workshop'), a
 
         res.status(201).json({ production: convertToClient(production), stock: convertToClient(resultStock) });
     } catch (e) {
+        if (e?.hasErrorLabel?.('TransientTransactionError')) throw e;
         res.status(400).json({ error: e.message });
     }
-});
+}));
 
-app.put('/api/workshop/productions/:id', requirePermission('can_manage_workshop'), async (req, res) => {
+app.put('/api/workshop/productions/:id', requirePermission('can_manage_workshop'), workshopAtomic(async (req, res) => {
     try {
         const production = await WorkshopProduction.findById(req.params.id);
         if (!production) return res.status(404).json({ error: 'Запись производства не найдена' });
@@ -6627,11 +6617,12 @@ app.put('/api/workshop/productions/:id', requirePermission('can_manage_workshop'
         await production.save();
         res.json(convertToClient(production));
     } catch (e) {
+        if (e?.hasErrorLabel?.('TransientTransactionError')) throw e;
         res.status(400).json({ error: e.message });
     }
-});
+}));
 
-app.delete('/api/workshop/productions/:id', requireIsAdmin, async (req, res) => {
+app.delete('/api/workshop/productions/:id', requireIsAdmin, workshopAtomic(async (req, res) => {
     try {
         const production = await WorkshopProduction.findById(req.params.id)
             .populate({
@@ -6693,11 +6684,12 @@ app.delete('/api/workshop/productions/:id', requireIsAdmin, async (req, res) => 
 
         res.json({ status: 'ok' });
     } catch (e) {
+        if (e?.hasErrorLabel?.('TransientTransactionError')) throw e;
         res.status(400).json({ error: e.message });
     }
-});
+}));
 
-app.post('/api/workshop/writeoff', requirePermission('can_manage_workshop'), async (req, res) => {
+app.post('/api/workshop/writeoff', requirePermission('can_manage_workshop'), workshopAtomic(async (req, res) => {
     try {
         const entityType = req.body.entityType;
         const qty = Math.abs(workshopNumber(req.body.qty));
@@ -6730,11 +6722,12 @@ app.post('/api/workshop/writeoff', requirePermission('can_manage_workshop'), asy
         const movement = await WorkshopMovement.create(movementData);
         res.status(201).json(convertToClient(movement));
     } catch (e) {
+        if (e?.hasErrorLabel?.('TransientTransactionError')) throw e;
         res.status(400).json({ error: e.message });
     }
-});
+}));
 
-app.post('/api/workshop/dealer-movement', requirePermission('can_manage_workshop'), async (req, res) => {
+app.post('/api/workshop/dealer-movement', requirePermission('can_manage_workshop'), workshopAtomic(async (req, res) => {
     try {
         const dealerId = req.body.dealerId;
         const recipeId = req.body.recipeId;
@@ -6742,10 +6735,8 @@ app.post('/api/workshop/dealer-movement', requirePermission('can_manage_workshop
         const qty = Math.abs(workshopNumber(req.body.qty));
         if (!dealerId || !recipeId || qty <= 0) return res.status(400).json({ error: 'Выберите дилера, изделие и количество' });
 
-        const [dealer, recipe] = await Promise.all([
-            Dealer.findById(dealerId).select('_id name'),
-            WorkshopRecipe.findById(recipeId)
-        ]);
+        const dealer = await Dealer.findById(dealerId).select('_id name');
+        const recipe = await WorkshopRecipe.findById(recipeId);
         if (!dealer) return res.status(404).json({ error: 'Дилер не найден' });
         if (!recipe) return res.status(404).json({ error: 'Изделие не найдено' });
 
@@ -6800,9 +6791,10 @@ app.post('/api/workshop/dealer-movement', requirePermission('can_manage_workshop
         await syncWorkshopPosToDealer(dealerId, recipeId);
         res.status(201).json({ asset: convertToClient(asset), movement: convertToClient(movement) });
     } catch (e) {
+        if (e?.hasErrorLabel?.('TransientTransactionError')) throw e;
         res.status(400).json({ error: e.message });
     }
-});
+}));
 
 app.get('/api/workshop/dealers/:dealerId/assets', requireAnyPermission('can_view_workshop', 'can_view_dealers'), async (req, res) => {
     try {
@@ -6817,7 +6809,7 @@ app.get('/api/workshop/dealers/:dealerId/assets', requireAnyPermission('can_view
     }
 });
 
-app.post('/api/workshop/opening-balance', requirePermission('can_manage_workshop'), async (req, res) => {
+app.post('/api/workshop/opening-balance', requirePermission('can_manage_workshop'), workshopAtomic(async (req, res) => {
     try {
         const location = req.body.location === 'dealer' ? 'dealer' : 'workshop';
         const inputLines = Array.isArray(req.body.lines) ? req.body.lines : [];
@@ -6929,11 +6921,12 @@ app.post('/api/workshop/opening-balance', requirePermission('can_manage_workshop
             changed
         });
     } catch (e) {
+        if (e?.hasErrorLabel?.('TransientTransactionError')) throw e;
         res.status(400).json({ error: e.message });
     }
-});
+}));
 
-app.post('/api/workshop/correction', requirePermission('can_manage_workshop'), async (req, res) => {
+app.post('/api/workshop/correction', requirePermission('can_manage_workshop'), workshopAtomic(async (req, res) => {
     try {
         const reason = String(req.body.reason || '').trim();
         const inputLines = Array.isArray(req.body.lines) ? req.body.lines.slice(0, 10) : [];
@@ -7065,11 +7058,12 @@ app.post('/api/workshop/correction', requirePermission('can_manage_workshop'), a
             }))
         });
     } catch (e) {
+        if (e?.hasErrorLabel?.('TransientTransactionError')) throw e;
         res.status(400).json({ error: e.message });
     }
-});
+}));
 
-app.post('/api/workshop/stocktake', requirePermission('can_manage_workshop'), async (req, res) => {
+app.post('/api/workshop/stocktake', requirePermission('can_manage_workshop'), workshopAtomic(async (req, res) => {
     try {
         const inputLines = Array.isArray(req.body.lines) ? req.body.lines : [];
         if (!inputLines.length) return res.status(400).json({ error: 'Добавьте позиции инвентаризации' });
@@ -7134,9 +7128,10 @@ app.post('/api/workshop/stocktake', requirePermission('can_manage_workshop'), as
         });
         res.status(201).json(convertToClient(stocktake));
     } catch (e) {
+        if (e?.hasErrorLabel?.('TransientTransactionError')) throw e;
         res.status(400).json({ error: e.message });
     }
-});
+}));
 
 app.get('/api/reclamations/dashboard', requirePermission('can_view_reclamations'), async (req, res) => {
     try {
