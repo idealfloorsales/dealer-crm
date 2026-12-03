@@ -103,7 +103,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
 
     function activeLists(){
-        const today = new Date().toISOString().slice(0,10);
+        const today = CRMCalendar.day();
         return state.lists.filter(item => item.active !== false && (!item.validFrom || item.validFrom <= today) && (!item.validTo || item.validTo >= today));
     }
 

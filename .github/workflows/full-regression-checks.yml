@@ -23,11 +23,11 @@ jobs:
       - name: Install production-compatible fixture test dependencies
         run: |
           command -v ffmpeg >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
-          npm install --prefix "$RUNNER_TEMP/crm-full" --no-package-lock --no-audit --no-fund --fetch-retries=2 --fetch-timeout=60000 express@4.19.2 helmet@8.1.0 mongoose@8.5.1 exceljs@4.4.0 compression@1.7.4 cors@2.8.5 express-basic-auth@1.2.1 express-rate-limit@7.5.1 bcryptjs@2.4.3 jsonwebtoken@9.0.2 sharp@0.34.5 jsfeat@0.0.8 tesseract.js@6.0.1 @tesseract.js-data/eng@1.0.0 https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz
+          npm install --prefix "$RUNNER_TEMP/crm-full" --no-package-lock --no-audit --no-fund --fetch-retries=2 --fetch-timeout=60000 jsdom@26.1.0 express@4.19.2 helmet@8.1.0 mongoose@8.5.1 exceljs@4.4.0 compression@1.7.4 cors@2.8.5 express-basic-auth@1.2.1 express-rate-limit@7.5.1 bcryptjs@2.4.3 jsonwebtoken@9.0.2 sharp@0.34.5 jsfeat@0.0.8 tesseract.js@6.0.1 @tesseract.js-data/eng@1.0.0 https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz
       - name: Run all unit, integration, permission, calculation and media tests
         run: |
           export NODE_PATH="$RUNNER_TEMP/crm-full/node_modules"
-          find test -maxdepth 1 -name '*.test.js' ! -name '*-browser.test.js' ! -name 'backup-mongodb-rehearsal.test.js' ! -name 'sales-mongodb.test.js' -print0 | sort -z | xargs -0 node --test --test-concurrency=2
+          find test -maxdepth 1 -name '*.test.js' ! -name '*-browser.test.js' ! -name 'backup-mongodb-rehearsal.test.js' ! -name 'sales-mongodb.test.js' ! -name 'data-integrity-mongodb.test.js' -print0 | sort -z | xargs -0 node --test --test-concurrency=2
 
   sales-mongodb:
     runs-on: ubuntu-latest
@@ -52,3 +52,30 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/sales-test" --no-package-lock --no-audit --no-fund --fetch-retries=2 --fetch-timeout=60000 express@4.19.2 mongoose@8.5.1
           NODE_PATH="$RUNNER_TEMP/sales-test/node_modules" node --test test/sales-mongodb.test.js
+
+  data-integrity-mongodb:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Start disposable replica set
+        run: |
+          docker run -d --name crm-integrity-mongo -p 27017:27017 mongo:7.0 --replSet rs0 --bind_ip_all
+          for attempt in $(seq 1 30); do
+            if docker exec crm-integrity-mongo mongosh --quiet --eval 'db.adminCommand({ping:1}).ok'; then break; fi
+            sleep 1
+          done
+          docker exec crm-integrity-mongo mongosh --quiet --eval 'rs.initiate({_id:"rs0",members:[{_id:0,host:"127.0.0.1:27017"}]})'
+          for attempt in $(seq 1 30); do
+            if docker exec crm-integrity-mongo mongosh --quiet --eval 'if(!db.hello().isWritablePrimary)quit(1)'; then break; fi
+            sleep 1
+          done
+      - name: Verify rollback, replay, parallel stock updates, dealer edits and code allocation
+        env:
+          CRM_INTEGRITY_MONGO_URI: mongodb://127.0.0.1:27017/?replicaSet=rs0
+        run: |
+          npm install --prefix "$RUNNER_TEMP/integrity-test" --no-package-lock --no-audit --no-fund --fetch-retries=2 --fetch-timeout=60000 express@4.19.2 mongoose@8.5.1
+          NODE_PATH="$RUNNER_TEMP/integrity-test/node_modules" node --test test/data-integrity-mongodb.test.js

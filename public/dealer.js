@@ -86,6 +86,7 @@ document.addEventListener('DOMContentLoaded', () => {
     let currentDealerName = '';
     let currentUserRole = 'guest';
     let currentDealerSales = [];
+    let dealerSalesUnavailable = false;
     let currentDealer = null;
     let photosLoaded = false;
     let catalogLoaded = false;
@@ -136,8 +137,9 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!can('can_view_sales')) return [];
         try {
             const res = await fetch(`${API_SALES_URL}?dealerId=${encodeURIComponent(dealerId)}`);
-            if (!res.ok) return [];
+            if (!res.ok) throw new Error('Не удалось загрузить продажи');
             const rows = await res.json();
+            if (!Array.isArray(rows)) throw new Error('Некорректный ответ продаж');
             const dealerKey = String(dealerId);
             const personalPlanKey = `PLAN_vip_${dealerKey}`;
 
@@ -148,13 +150,13 @@ document.addEventListener('DOMContentLoaded', () => {
             });
         } catch (e) {
             console.warn('Не удалось загрузить продажи дилера', e);
-            return [];
+            return null;
         }
     }
 
     function renderDealerOverview(dealer, salesRows) {
         const canViewSales = can('can_view_sales');
-        const month = new Date().toISOString().slice(0, 7);
+        const month = CRMCalendar.month();
         const monthRows = canViewSales ? salesRows.filter(s => s.month === month) : [];
         const totals = window.CRMScore && CRMScore.getSalesTotals
             ? CRMScore.getSalesTotals(monthRows)
@@ -174,14 +176,14 @@ document.addEventListener('DOMContentLoaded', () => {
             })
             : { score: 0, label: 'Нет оценки', level: 'problem', breakdown: {} };
 
-        if (dealerScoreValueEl) dealerScoreValueEl.textContent = score.score;
+        if (dealerScoreValueEl) dealerScoreValueEl.textContent = dealerSalesUnavailable ? '—' : score.score;
         if (dealerScoreLabelEl) {
-            dealerScoreLabelEl.textContent = score.label;
+            dealerScoreLabelEl.textContent = dealerSalesUnavailable ? 'Продажи не загружены' : score.label;
             dealerScoreLabelEl.className = `dealer-score-label score-${score.level}`;
         }
 
         if (dealerScoreBreakdownEl) {
-            dealerScoreBreakdownEl.innerHTML = Object.values(score.breakdown).map(part => {
+            dealerScoreBreakdownEl.innerHTML = (dealerSalesUnavailable ? [] : Object.values(score.breakdown)).map(part => {
                 const pct = part.max > 0 ? Math.round(part.score / part.max * 100) : 0;
                 return `<div class="dealer-score-part" title="${safeText(part.note)}">
                     <div class="dealer-score-part-head">
@@ -194,11 +196,17 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         if (dealerSalesMonthEl) {
-            dealerSalesMonthEl.textContent = canViewSales ? formatMetric(fact) : 'Нет доступа';
+            dealerSalesMonthEl.textContent = dealerSalesUnavailable ? 'Не загружены' : canViewSales ? formatMetric(fact) : 'Нет доступа';
+            if (dealerSalesUnavailable) {
+                const retry = document.createElement('button');
+                retry.type = 'button'; retry.className = 'btn btn-link btn-sm p-0 ms-2'; retry.textContent = 'Повторить';
+                retry.addEventListener('click', () => fetchDealerDetails(true)); dealerSalesMonthEl.append(retry);
+            }
         }
 
         if (dealerPlanProgressEl) {
-            if (!canViewSales) dealerPlanProgressEl.textContent = 'Нет доступа';
+            if (dealerSalesUnavailable) dealerPlanProgressEl.textContent = 'Нет данных';
+            else if (!canViewSales) dealerPlanProgressEl.textContent = 'Нет доступа';
             else if (plan > 0) dealerPlanProgressEl.textContent = `${Math.round(fact / plan * 100)}%`;
             else if (dealer.hasPersonalPlan) dealerPlanProgressEl.textContent = 'Не задан';
             else dealerPlanProgressEl.textContent = 'Без плана';
@@ -356,7 +364,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 loadDealerSales(dealer),
                 productCountPromise
             ]);
-            currentDealerSales = salesRows;
+            dealerSalesUnavailable = salesRows === null;
+            currentDealerSales = salesRows || [];
 
             const dealerProductsCount = dealer.products ? dealer.products.length : 0;
             const percent = totalProductsCount > 0 ? Math.round((dealerProductsCount / totalProductsCount) * 100) : 0;
@@ -470,6 +479,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function renderDealerGrowth(dealer, salesRows) {
+        if (dealerSalesUnavailable) { if (dealerGrowthRecommendationsEl) dealerGrowthRecommendationsEl.textContent = 'Не удалось загрузить продажи. Повторите загрузку в сводке.'; return; }
         if (!dealerGrowthRecommendationsEl) return;
         if (!window.CRMScore?.getDealerGrowthRecommendations) {
             dealerGrowthRecommendationsEl.innerHTML='<div class="dealer-growth-empty">Не удалось рассчитать динамику продаж.</div>';
@@ -511,6 +521,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // --- RENDER SALES ---
     function renderDealerSales(mySales) {
+        if (dealerSalesUnavailable) { if (salesHistoryContainer) salesHistoryContainer.textContent = 'Продажи не загружены. Нажмите «Повторить» в сводке.'; return; }
         if (!salesHistoryContainer) return;
         if (!can('can_view_sales')) {
             salesHistoryContainer.innerHTML = '<div class="dealer-sales-empty"><i class="bi bi-shield-lock"></i>Нет доступа к продажам</div>';
@@ -1304,6 +1315,16 @@ document.addEventListener('DOMContentLoaded', () => {
     async function fillProfileEditor(section = 'main') {
         if (!currentDealer) return;
         const modalEl = ensureProfileEditModal();
+        modalEl.dataset.editRevision = currentDealer.editRevision || 'legacy';
+        window.CRMFormDrafts?.configure(document.getElementById('dealer-profile-edit-form'), {
+            entity: () => dealerId + ':' + (modalEl.dataset.editSection || 'main'),
+            capture: () => ({contacts:collectProfileContacts(),addresses:collectProfileAddresses()}),
+            restore: extra => {
+                if (!extra) return;
+                if (Array.isArray(extra.contacts)) { document.getElementById('profile-edit-contacts').replaceChildren(); extra.contacts.slice(0,200).forEach(addProfileContactRow); }
+                if (Array.isArray(extra.addresses)) { document.getElementById('profile-edit-addresses').replaceChildren(); extra.addresses.slice(0,200).forEach(addProfileAddressRow); }
+            }
+        });
         const titles = {
             main: ['ОСНОВНОЕ', 'Основная информация'],
             logistics: ['ЛОГИСТИКА', 'Логистика и адреса'],
@@ -1490,6 +1511,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 payload = {legal_entities: legalEntities};
             }
 
+            payload._editRevision = modalEl.dataset.editRevision || '';
             const response = await fetch(`${API_DEALERS_URL}/${dealerId}`, {
                 method: 'PATCH',
                 headers: {'Content-Type':'application/json'},
@@ -1503,6 +1525,7 @@ document.addEventListener('DOMContentLoaded', () => {
             currentDealer = {...currentDealer, ...payload};
             if ('instagram_extra' in payload) document.dispatchEvent(new Event('instagram-accounts-updated'));
             cacheDealerProfile(currentDealer);
+            window.CRMFormDrafts?.saved(document.getElementById('dealer-profile-edit-form'));
             bootstrap.Modal.getOrCreateInstance(modalEl).hide();
             window.showToast?.('Блок обновлён', 'success');
             await fetchDealerDetails(true);
