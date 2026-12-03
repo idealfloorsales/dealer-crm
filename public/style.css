@@ -14207,3 +14207,29 @@ body:not(.map-page) .dealer-list-toolbar {border-radius:16px!important}
   color:var(--crm-ui-control-text,#52545a)!important;
 }
 #dealer-toolbar-filters .delivery-filter-icon {display:none}
+
+/* Keep sorting and filter disclosure in the top toolbar, with deliberate small-screen rows. */
+.command-center-shell .dealer-toolbar-main {
+  grid-template-areas:"search search" "quick quick" "sort filters";
+  grid-template-columns:minmax(0,1fr) max-content;
+}
+.command-center-shell .dealer-toolbar-main > .dealer-search-field {grid-area:search;min-width:0}
+.command-center-shell .dealer-toolbar-main > .dealer-quick-filters {grid-area:quick;min-width:0}
+.command-center-shell .dealer-toolbar-main > .dealer-sort-select {
+  grid-area:sort;width:100%;min-width:0;justify-self:stretch;
+}
+.command-center-shell .dealer-toolbar-main > .dealer-filter-toggle {
+  grid-area:filters;width:auto;min-width:104px;white-space:nowrap;
+}
+@media (min-width:768px) {
+  .command-center-shell .dealer-toolbar-main {
+    grid-template-areas:"search sort filters" "quick quick quick";
+    grid-template-columns:minmax(190px,1fr) 160px max-content;
+  }
+}
+@media (min-width:1280px) {
+  .command-center-shell .dealer-toolbar-main {
+    grid-template-areas:"search quick sort filters";
+    grid-template-columns:minmax(210px,1fr) minmax(0,2fr) 160px max-content;
+  }
+}
