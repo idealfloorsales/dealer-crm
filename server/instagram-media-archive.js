@@ -35,7 +35,7 @@ function install({History,mediaStore,mongoose,app,Dealer,getDealerFilter,getWork
         const byId=new Map(rows.map(r=>[String(r.id),r])),writes=[],now=new Date();
         for(const p of candidates){
             const row=byId.get(String(p.id));
-            if(!row||row.mediaArchive?.state==='stored'||row.archiveLease&&+new Date(row.archiveDue)>+now)continue;
+            if(!row||['stored','sampled'].includes(row.mediaArchive?.state)||row.archiveLease&&+new Date(row.archiveDue)>+now)continue;
             const assets=p.visualInput.assets.slice(0,50).map(a=>({slide:a.slide||0,video:Boolean(a.video),url:cdnUrl(a.url),thumbnail:cdnUrl(a.thumbnail)}));
             if(!assets.some(a=>a.url||a.thumbnail))continue;
             writes.push({updateOne:{filter:{_id:row._id,archiveLease:row.archiveLease??null,archiveDue:row.archiveDue??null},

@@ -127,12 +127,17 @@ async function* frames(bytes, directory, {nextFrame=0,frameBudget=FRAME_BATCH,re
     await writeFile(file,bytes,{mode:0o600});
     try {
         const {stdout:metadata}=await run('ffprobe',['-v','error',...input,'-select_streams','v:0',
-            '-show_entries','format=duration:stream=avg_frame_rate','-of','json',file],{timeout:4500,maxBuffer:16384});
+            '-show_entries','format=duration:stream=avg_frame_rate,duration','-of','json',file],{timeout:4500,maxBuffer:16384});
         const info=JSON.parse(metadata);
         const duration=Number(info.format?.duration);
         if (!Number.isFinite(duration) || duration<=0) throw Error('unknown duration');
         const [n,d]=String(info.streams?.[0]?.avg_frame_rate || '').split('/').map(Number);
-        const last=Math.max(0,duration-(n>0 && d>0 ? d/n : 0.15));
+        // Container duration may include a longer audio tail. Seeking past the
+        // final video timestamp produces no frame, especially in 1fps stories.
+        const videoDuration=Number(info.streams?.[0]?.duration);
+        const clipDuration=Number.isFinite(videoDuration)&&videoDuration>0?Math.min(duration,videoDuration):duration;
+        const margin=n>0&&d>0?Math.max(d/n,representative?0.25:0):0.25;
+        const last=Math.max(0,clipDuration-margin);
         const frameCount=Math.ceil(last/FRAME_STEP)+1;
         const start=Number.isSafeInteger(nextFrame) && nextFrame>=0 ? nextFrame : 0;
         const stop=Math.min(frameCount,start+frameBudget);
