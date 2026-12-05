@@ -34,7 +34,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const requested=params.get('dealer'),requestedCompetitor=params.get('competitor');
     const brandKey=value=>String(value||'').normalize('NFKC').toLowerCase().replace(/ё/g,'е').replace(/\s+/g,' ').trim();
     const dealerFields = ['sector','city','manager'];
-    const filters = [...dealerFields,'dealer','collection','decor','competitor'];
+    const filters = [...dealerFields,'dealer','collection','decor','competitor','format'];
     const managerNames = new Map([['regional_astana','Астана'],['regional_regions','Регионы'],['office','Офис']]);
     const order = new Intl.Collator('ru',{numeric:true});
     const plurals = new Intl.PluralRules('ru');
@@ -51,7 +51,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const newest = (a,b) => b.day.localeCompare(a.day);
     const requestedMonth=params.get('month');
     el('month').value = /^20\d{2}-(0[1-9]|1[0-2])$/.test(requestedMonth||'')&&requestedMonth<=monthFormat.format(new Date())?requestedMonth:monthFormat.format(new Date());
-    let data, version = 0, refreshTimer, refreshedAt = 0;
+    let data, version = 0, refreshTimer, refreshedAt = 0, visibleDealerIds=[];
 
     function elem(tag,text,cls) {
         const node = document.createElement(tag);
@@ -63,6 +63,29 @@ document.addEventListener('DOMContentLoaded', () => {
         const node = elem('i',null,'bi bi-'+name);
         node.setAttribute('aria-hidden','true');
         return node;
+    }
+    const mediaDialog=elem('dialog',null,'ig-dialog ig-media-dialog');
+    mediaDialog.setAttribute('aria-label','Сохранённая публикация');
+    const mediaHead=elem('div',null,'ig-dialog-head'),mediaTitle=elem('strong','Сохранённая копия'),mediaClose=elem('button','Закрыть','ig-action');
+    mediaClose.type='button';mediaHead.append(mediaTitle,mediaClose);
+    const mediaBody=elem('div',null,'ig-dialog-body');mediaDialog.append(mediaHead,mediaBody);panel.append(mediaDialog);
+    let mediaObjectURL,mediaVersion=0;
+    mediaClose.onclick=()=>mediaDialog.close();
+    mediaDialog.addEventListener('close',()=>{mediaVersion++;mediaBody.querySelector('video')?.pause();mediaBody.replaceChildren();if(mediaObjectURL)URL.revokeObjectURL(mediaObjectURL);mediaObjectURL=null;});
+    async function openSaved(post,file){
+        const current=++mediaVersion;mediaTitle.textContent='Сохранённая копия · @'+post.username+' · '+date(post.day);
+        mediaBody.replaceChildren(elem('p','Загружаем сохранённый материал…'));mediaDialog.showModal();
+        try{
+            const response=await fetch(file.url,{cache:'no-store'});
+            if(!response.ok)throw Error('Не удалось открыть копию. Повторите позже.');
+            const blob=await response.blob();
+            if(!/^(image\/(jpeg|png|webp)|video\/mp4)$/.test(blob.type)||blob.size>24*1024*1024)throw Error('Неподдерживаемый файл.');
+            if(current!==mediaVersion||!mediaDialog.open)return;
+            mediaObjectURL=URL.createObjectURL(blob);
+            const media=elem(file.video?'video':'img');media.src=mediaObjectURL;
+            if(file.video){media.controls=true;media.playsInline=true;media.preload='metadata';}else media.alt='Публикация @'+post.username;
+            mediaBody.replaceChildren(media,elem('p','Копия сохранена в CRM. Оригинальная сторис в Instagram уже может быть недоступна.'));
+        }catch(error){if(current===mediaVersion&&mediaDialog.open)mediaBody.replaceChildren(elem('p',error.message));}
     }
     function addFilter(key,title) {
         const label = elem('label',title);
@@ -99,7 +122,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const rivalPartial=posts.filter(p=>['partial','unavailable'].includes(p.competitorStatus)).length;
         const feedKnown = row.coverage ? row.coverage.total>0 && row.coverage.checked===row.coverage.total :
             posts.length>0 || (row.hasMonthCheck ?? (row.checked && monthFormat.format(new Date(row.checked))===data.month));
-        const outstanding=posts.filter(p=>!p.ideal && p.visual?.status!=='no_match');
+        const outstanding=posts.filter(p=>!p.ideal&&!p.manuallyRejected && p.visual?.status!=='no_match');
         const queued=outstanding.filter(p=>p.visual?.status==='queued').length;
         const aiCandidates=posts.filter(p=>p.geminiReview?.matches?.length);
         const known=feedKnown && !outstanding.length && !data.stories?.configured;
@@ -107,10 +130,12 @@ document.addEventListener('DOMContentLoaded', () => {
             brands:groupPosts(rivals,p=>p.brands),unlistedBrands,rivalPending,rivalPartial,previousBrands:groupPosts(oldRivals,p=>p.brands),
             previousKnown:Boolean(row.previousCoverage?.total && row.previousCoverage.checked===row.previousCoverage.total),credits:InstagramAccounts.credits(posts),daily:row.daily.filter(p=>inScope(p.sku))};
     }
-    function include(s,filtered) {
+    function include(s,filtered,focus=el('focus').value) {
         if (filtered && !s.samples.length && !s.own.length && !s.daily.length) return false;
         if (el('competitor').value && !s.brands.has(el('competitor').value)) return false;
-        switch (el('focus').value) {
+        if(!InstagramAccounts.matchesPresence(s.posts,focus))return false;
+        if(['own','both'].includes(focus)&&!s.own.length)return false;
+        switch (focus) {
             case 'silent': return s.known && s.silent.length>0;
             case 'near': return s.credits===7;
             case 'ai-review': return s.aiCandidates.length>0;
@@ -188,37 +213,48 @@ document.addEventListener('DOMContentLoaded', () => {
             link.append(' ',icon('box-arrow-up-right'));
         }
         line.append(time,link);
-        const proof=post.manualConfirmed?'Подтверждено вручную':post.visual?.status==='matched' ? InstagramAccounts.visualLabel(post.visual) : '';
+        const proof=post.manuallyRejected?'Исключено администратором':post.manualConfirmed?'Подтверждено вручную':post.autoRecognized?'Автоматически · точное название IDEAL FLOOR':post.visual?.status==='matched' ? InstagramAccounts.visualLabel(post.visual) : '';
         if (detail || proof) line.append(elem('small',[proof,detail].filter(Boolean).join(' · ')));
         const ai=post.geminiReview;
         if(ai?.matches?.length){
             const label=ai.matches.map(m=>m.brand+(m.method==='logo'?' · возможный логотип':' · возможная надпись')+
                 (m.source==='frame'&&Number.isFinite(m.seconds)?' · '+Math.floor(m.seconds/60)+':'+String(Math.floor(m.seconds%60)).padStart(2,'0'):'')).join('; ');
-            line.append(elem('small','Gemini: '+label+' — требуется подтверждение','ig-ai-candidate'));
+            line.append(elem('small','Gemini: '+label+' · дополнительная находка, без автоматического зачёта','ig-ai-candidate'));
         }else if(review&&ai){
             line.append(elem('small',({queued:'Gemini: в очереди',checked:'Gemini: нет новых кандидатов в выбранных кадрах',expired:'Gemini: срок хранения кадров истёк',unavailable:'Gemini: дополнительная проверка недоступна'})[ai.status]||'Gemini: статус неизвестен','ig-ai-candidate'));
         }
-        if(review&&data.canReview&&(!post.ideal||post.manualConfirmed)){
-            const action=elem('button',post.manualConfirmed?'Снять подтверждение':'Подтвердить IDEAL FLOOR','ig-check ig-review-action');
-            action.type='button';
+        if(post.archive){
+            const labels={stored:'Медиа сохранено',queued:'Сохраняется в архив',retry:'Сохранение отложено — повтор автоматически',partial:'Сохранена доступная часть'};
+            line.append(elem('small',labels[post.archive.state]||'Архив недоступен','ig-archive-state'));
+            const file=post.archive.files?.find(f=>f.video)||post.archive.files?.find(f=>f.role==='url')||post.archive.files?.[0];
+            if(file){const saved=elem('button',file.video?'Смотреть сохранённое видео':'Открыть сохранённое фото','ig-check');saved.type='button';saved.onclick=()=>openSaved(post,file);line.append(saved);}
+        }else if(post.kind==='story')line.append(elem('small','Сохранённая копия пока недоступна','ig-archive-state'));
+        if(review&&data.canReview){
             const status=elem('small','','ig-review-feedback');status.setAttribute('role','status');
-            action.onclick=async()=>{
-                const confirmed=!post.manualConfirmed,month=data.month;
-                const reason=window.prompt(confirmed?'Почему эта публикация относится к IDEAL FLOOR?':'Причина снятия ручного подтверждения:', '');
+            function addAction(label,confirmed,decision){
+                const action=elem('button',label,'ig-check ig-review-action');action.type='button';
+                action.onclick=async()=>{
+                const month=data.month;
+                const reason=window.prompt(confirmed?'Почему эта публикация относится к IDEAL FLOOR?':decision==='rejected'?'Почему материал не относится к IDEAL FLOOR?':'Причина возврата к автоматической проверке:', '');
                 if(reason===null)return;
                 if(reason.trim().length<3||reason.trim().length>300){status.textContent='Введите причину (3–300 символов).';return;}
                 action.disabled=true;status.textContent='Сохранение…';
                 try{
                     const response=await fetch('/api/instagram/report/review',{method:'PUT',headers:{'Content-Type':'application/json'},
-                        body:JSON.stringify({username:post.username,id:String(post.id),confirmed,reason:reason.trim()})});
+                        body:JSON.stringify({username:post.username,id:String(post.id),confirmed,reason:reason.trim(),...(decision?{decision}:{})})});
                     const payload=await response.json().catch(()=>null);
                     if(!response.ok||!payload?.ok)throw Error(payload?.error||'Не удалось сохранить решение.');
                     status.textContent='Сохранено.';
                     if(el('month').value===month)await load(true);
                 }catch(error){status.textContent=error.message||'Не удалось сохранить решение.';}
                 finally{action.disabled=false;}
-            };
-            line.append(action,status);
+                };
+                line.append(action);
+            }
+            if(!post.ideal)addAction('Подтвердить IDEAL FLOOR',true);
+            if(!post.manuallyRejected)addAction('Не IDEAL FLOOR',false,'rejected');
+            if(post.manualConfirmed||post.manuallyRejected)addAction(post.manualConfirmed?'Снять подтверждение':'Вернуть автоматическую проверку',false,'reset');
+            line.append(status);
         }
         return line;
     }
@@ -477,12 +513,12 @@ document.addEventListener('DOMContentLoaded', () => {
             settings.pausedUntil&&+new Date(settings.pausedUntil)>Date.now()?'Пауза по квоте / доступу':'Включён';
         note.textContent=settings.unavailable?'Локальное распознавание продолжает работать.':
             'Проверено в этой выборке: '+checked+' · кандидаты: '+candidates+' · очередь CRM: '+(settings.pending||0)+' · запросы сегодня: '+(settings.used||0)+' / '+(settings.dailyLimit||10)+
-            '. Только публичные посты и Reels, выбранные кадры. Google Free может использовать контент для улучшения продуктов. Находки не начисляют зачёт автоматически.';
+            '. Публичные посты, Reels и сохранённые сторис, выбранные кадры. Точное читаемое название при высокой уверенности учитывается автоматически; остальные находки — без автоматического зачёта. Очередь сохраняется при паузе. Google Free может использовать контент для улучшения продуктов.';
         if(settings.enabled&&settings.pausedUntil&&+new Date(settings.pausedUntil)>Date.now())note.textContent+=' Повтор после '+checkedDate.format(new Date(settings.pausedUntil))+'.';
         button.textContent=settings.enabled?'Отключить Gemini':'Включить бесплатную проверку';
         button.onclick=async()=>{
             const enabled=!settings.enabled;
-            if(enabled&&!window.confirm('Подтверждаю, что проект ключа GEMINI_API_KEY в Google AI Studio сейчас на Free tier без подключённого платного биллинга. Разрешаю отправку выбранных кадров только публичных рекламных постов и Reels в Gemini. Находки требуют подтверждения.'))return;
+            if(enabled&&!window.confirm('Подтверждаю, что проект ключа GEMINI_API_KEY в Google AI Studio сейчас на Free tier без подключённого платного биллинга. Разрешаю отправку выбранных кадров публичных рекламных постов, Reels и сохранённых сторис в Gemini. Точное читаемое название при высокой уверенности учитывается автоматически.'))return;
             button.disabled=true;
             try{
                 const response=await fetch('/api/instagram/report/gemini-settings',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled,confirmedFreeTier:enabled})});
@@ -504,7 +540,7 @@ document.addEventListener('DOMContentLoaded', () => {
             for(const value of [{post:'Посты',reel:'Reels',story:'Сторис'}[type],values.received,values.matched,values.queued,values.unavailable]) tr.append(elem('td',value));
             return tr;
         }));
-        el('audit-media').textContent='Совпадения по тексту и артикулам · '+report.textMatched+'. По изображениям и кадрам · '+report.visualMatched+'. Ручные подтверждения · '+report.manualMatched+'. '+
+        el('audit-media').textContent='Совпадения по тексту и артикулам · '+report.textMatched+'. По изображениям и кадрам · '+report.visualMatched+'. Автоматически через ИИ · '+report.aiMatched+'. Ручные подтверждения · '+report.manualMatched+'. '+
             'На проверенных фото и выбранных кадрах совпадений не найдено · '+report.noMatch+'.';
     }
     function renderStories(rows) {
@@ -517,11 +553,16 @@ document.addEventListener('DOMContentLoaded', () => {
         const handles=new Set(rows.flatMap(r=>r.usernames||[])),cycle=(stories.accounts||[]).filter(a=>handles.has(a.username)&&stories.startedAt&&+new Date(a.checkedAt)>=+new Date(stories.startedAt));
         const verified=cycle.filter(a=>['received','no_active_stories'].includes(a.status)).length;
         const report=InstagramAccounts.audit(rows,data.month,stories),media=report.byType.story;
+        const unique=new Map();for(const row of rows)for(const post of row.posts)if(post.kind==='story'&&post.day.startsWith(data.month))unique.set(post.username+'/'+post.id,post);
+        const saved=[...unique.values()].filter(p=>p.archive?.state==='stored').length;
+        const saving=[...unique.values()].filter(p=>p.archive?.state==='queued').length;
+        const archiveProblems=unique.size-saved-saving;
         const time=v=>v?checkedDate.format(new Date(v)):'—';
         el('stories-note').textContent=(stories.intervalHours===24?'Автосбор раз в сутки':'Автосбор каждые '+(stories.intervalHours||24)+' ч')+' · текущий цикл: '+cycle.length+' / '+handles.size+' страниц обработано, '+verified+' подтверждено, '+(cycle.length-verified)+' частично или недоступно. '+
             'Начало: '+time(stories.startedAt)+'. '+(stories.nextRunAt?'Следующий цикл: '+time(stories.nextRunAt)+'. ':'')+
             'За выбранный месяц: '+media.received+' сторис, IDEAL FLOOR: '+media.matched+', ожидают распознавания: '+media.queued+'. '+
             'История сторис до включения регулярного мониторинга может быть неполной.';
+        el('stories-note').textContent+=' Архив медиа: сохранено '+saved+' / '+unique.size+', сохраняется '+saving+', отложено или неполно '+archiveProblems+'. Копии открываются внутри карточки дилера.';
         if(data.canManageConnection&&stories.costUsd!=null)el('stories-note').textContent+=' Стоимость текущего цикла: $'+Number(stories.costUsd).toFixed(3)+'.';
         if(data.canManageConnection&&stories.error)el('stories-note').textContent+=' Код проверки: '+stories.error+'.';
         if(stories.state==='provider_unavailable')el('stories-note').textContent+=' Apify не находит настроенный сборщик сторис. Новые сторис не загружаются; ранее сохранённая история доступна. Администратору нужно проверить доступность сборщика в Apify.';
@@ -575,7 +616,7 @@ document.addEventListener('DOMContentLoaded', () => {
     el('batch').onclick=async()=>{
         el('batch').disabled=true;
         try {
-            const ids=geographicRows().filter(r=>r.usernames?.length).map(r=>r.id);
+            const ids=visibleDealerIds;
             for(let i=0;i<ids.length;i+=500) {
                 const response=await fetch('/api/instagram/report/check-month',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({month:data.month,dealerIds:ids.slice(i,i+500)})});
                 if(!response.ok) throw Error((await response.json()).error || 'Не удалось запустить проверку');
@@ -584,7 +625,7 @@ document.addEventListener('DOMContentLoaded', () => {
         } catch(error) {el('coverage-note').textContent=error.message;}
         finally {el('batch').disabled=data?.connection?.connected===false;}
     };
-    el('clear-view').onclick=()=>{for(const k of ['focus','collection','decor','competitor']) el(k).value='';setDecors();render();};
+    el('clear-view').onclick=()=>{for(const k of ['focus','format','collection','decor','competitor']) el(k).value='';setDecors();render();};
     document.addEventListener('crm:dealer-scope',()=>{
         if(!data) return;
         applyMainScope();
@@ -598,11 +639,19 @@ document.addEventListener('DOMContentLoaded', () => {
         const catalog=data.catalog.filter(p=>(!collection || p.collection===collection) && (!sku || p.sku===sku));
         const bySku=new Map(catalog.map(p=>[p.sku,p]));
         const fragment=document.createDocumentFragment();
-        const base=geographicRows();
-        renderOverview(base);
-        for (const row of base) {
-            const s=activity(row,catalog,bySku,filtered);
-            if (!include(s,filtered)) continue;
+        const base=geographicRows().map(row=>({...row,posts:row.posts.filter(p=>!el('format').value||InstagramAccounts.formatOf(p)===el('format').value)}));
+        const entries=base.map(row=>({row,s:activity(row,catalog,bySku,filtered)}));
+        const shown=entries.filter(({s})=>include(s,filtered));
+        renderOverview(shown.map(({row})=>row));
+        visibleDealerIds=shown.filter(({row})=>row.usernames?.length).map(({row})=>row.id);
+        const shortcuts=[['','Все'],['published','Есть публикации'],['own','IDEAL FLOOR'],['rivals','Конкуренты'],['both','Наши и конкуренты'],['queued','В обработке']];
+        el('presence-tabs').replaceChildren(...shortcuts.filter(([key])=>data.canCompetitors||!['rivals','both'].includes(key)).map(([key,title])=>{
+            const button=elem('button',null,'ig-presence-tab');button.type='button';
+            const total=entries.filter(({s})=>include(s,filtered,key)).length;
+            button.append(elem('span',title),elem('b',total));button.setAttribute('aria-pressed',String(el('focus').value===key));
+            button.onclick=()=>{el('focus').value=el('focus').value===key?'':key;render();};return button;
+        }));
+        for (const {row,s} of shown) {
             const card=elem('details',null,'ig-row');
             card.dataset.dealerId=row.id;
             card.append(summary(row,s));
@@ -615,10 +664,10 @@ document.addEventListener('DOMContentLoaded', () => {
         el('results').replaceChildren(fragment);
         el('count').textContent=n;
         el('list-scope').textContent='Показано '+n+' из '+base.length;
-        el('clear-view').hidden=!['focus','collection','decor','competitor'].some(k=>el(k).value);
+        el('clear-view').hidden=!['focus','format','collection','decor','competitor'].some(k=>el(k).value);
         el('status').hidden=Boolean(n);
         el('status').textContent=n ? '' : el('focus').value==='rising' && base.some(r=>!r.previousCoverage?.checked || r.coverage?.checked!==r.coverage?.total) ? 'Для сравнения доли конкурентов нужно завершить проверку обоих месяцев.' : 'По выбранным фильтрам дилеров нет.';
-        const active=[...dealerFields,'collection','decor','competitor'].filter(key=>el(key).value).length;
+        const active=[...dealerFields,'collection','decor','competitor','format'].filter(key=>el(key).value).length;
         el('filter-count').textContent=active ? '('+active+')' : '';
     }
     function setOptions(key,entries,selected=el(key).value) {
@@ -651,6 +700,7 @@ document.addEventListener('DOMContentLoaded', () => {
         silent.textContent='Есть декоры на витрине без упоминаний';
         silent.hidden=!data.canMatrix;
         el('focus').querySelector('[value="rising"]').hidden=!data.canCompetitors;
+        for(const value of ['rivals','both'])el('focus').querySelector('[value="'+value+'"]').hidden=!data.canCompetitors;
         if (el('focus').selectedOptions[0]?.hidden) el('focus').value='';
         const columns=['Дилер','IDEAL FLOOR · материалы'];
         if (data.canMatrix) columns.push('Наши декоры');

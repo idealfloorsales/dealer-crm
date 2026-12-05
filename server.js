@@ -1662,7 +1662,7 @@ const salesSchema = new mongoose.Schema({ month: String, group: String, dealerId
 salesSchema.index({month:1,dealerId:1,isCustom:1});
 salesSchema.index({dealerId:1,month:1});
 const Sales = mongoose.model('Sales', salesSchema);
-require('./server/instagram-monitor').installInstagramMonitor({app,mongoose,Dealer,User,Product,CompRef,Sales,hasPermission,getWorkingDealerFilter,requireAdmin,requirePermission,getDealerFilter,origin:APP_ORIGIN});
+require('./server/instagram-monitor').installInstagramMonitor({app,mongoose,Dealer,User,Product,CompRef,Sales,hasPermission,getWorkingDealerFilter,requireAdmin,requirePermission,getDealerFilter,origin:APP_ORIGIN,mediaStore:backups.instagramMediaStore});
 const employeeKpi = require('./server/employee-kpi').registerEmployeeKpi({
     app,mongoose,User,Dealer,Product,Sales,AuditLog,isAdminUser,getWorkingDealerFilter,almatyMonthKey
 });

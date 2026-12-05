@@ -24,6 +24,19 @@
     function credits(posts) {
         return new Set(posts.filter(p => p.ideal).map(p => p.username + '/' + p.day)).size;
     }
+    const formatOf=post=>post.kind==='story'?'story':/\/reels?\//i.test(post.url||'')?'reel':'post';
+    function matchesPresence(posts,key){
+        const own=posts.some(p=>p.ideal),rivals=posts.some(p=>p.brands?.length);
+        switch(key){
+            case 'published':return posts.length>0;
+            case 'own':return own;
+            case 'rivals':return rivals;
+            case 'both':return own&&rivals;
+            case 'queued':return posts.some(p=>p.visual?.status==='queued'||p.competitorStatus==='queued'||p.geminiReview?.status==='queued'||p.archive?.state==='queued');
+            case 'archive-issue':return posts.some(p=>p.kind==='story'&&(!p.archive||['retry','partial'].includes(p.archive.state)));
+            default:return true;
+        }
+    }
 
     function audit(rows,month,stories={}) {
         const accounts=new Map(),posts=new Map(),storyAccounts=new Set(),storyVerified=new Set(),storyUnavailable=new Set();
@@ -39,11 +52,12 @@
             if(['received','no_active_stories'].includes(account.status))storyVerified.add(account.username);else storyUnavailable.add(account.username);
         }
         const byType={post:{received:0,matched:0,queued:0,unavailable:0},reel:{received:0,matched:0,queued:0,unavailable:0},story:{received:0,matched:0,queued:0,unavailable:0}};
-        let visualMatched=0,textMatched=0,manualMatched=0,noMatch=0;
+        let visualMatched=0,textMatched=0,manualMatched=0,aiMatched=0,noMatch=0;
         for(const post of posts.values()) {
             const type=post.kind==='story' ? 'story' : /\/reels?\//i.test(post.url || '') ? 'reel' : 'post';
             const count=byType[type];count.received++;
-            if(post.ideal) {count.matched++;if(post.manualConfirmed) manualMatched++;else if(post.visual?.status==='matched') visualMatched++;else textMatched++;}
+            if(post.ideal) {count.matched++;if(post.manualConfirmed) manualMatched++;else if(post.autoRecognized)aiMatched++;else if(post.visual?.status==='matched') visualMatched++;else textMatched++;}
+            else if(post.manuallyRejected)noMatch++;
             else if(!post.visual || post.visual.status==='queued') count.queued++;
             else if(['partial','unavailable'].includes(post.visual.status)) count.unavailable++;
             else if(post.visual.status==='no_match') noMatch++;
@@ -53,7 +67,7 @@
             feedPending:scanned.filter(a=>a.pending).length,feedRetry:scanned.filter(a=>a.issue==='retry').length,feedAuth:scanned.filter(a=>a.issue==='auth').length,feedRateLimited:scanned.filter(a=>a.issue==='rate').length,
             feedUnavailable:scanned.filter(a=>a.issue==='profile').length,storiesTouched:storyAccounts.size,storiesVerified:storyVerified.size,storiesUnavailable:storyUnavailable.size,
             received:posts.size,matched:[...posts.values()].filter(p=>p.ideal).length,credits:credits([...posts.values()]),
-            visualMatched,textMatched,manualMatched,noMatch,byType};
+            visualMatched,textMatched,manualMatched,aiMatched,noMatch,byType};
     }
 
     function visualLabel(v) {
@@ -75,7 +89,7 @@
     }
 
     if (typeof module !== 'undefined' && module.exports) {
-        module.exports = {handle, handles, credits, visualLabel, audit};
+        module.exports = {handle, handles, credits, visualLabel, audit,formatOf,matchesPresence};
         return;
     }
     function addField(box, value) {
@@ -123,7 +137,7 @@
         const raw = inputs.map(input=>input.value.trim()).filter(Boolean);
         return {instagram:raw[0] || '',instagram_extra:raw.slice(1)};
     }
-    window.InstagramAccounts = {handle,handles,credits,visualLabel,audit,fill,values};
+    window.InstagramAccounts = {handle,handles,credits,visualLabel,audit,fill,values,formatOf,matchesPresence};
     document.addEventListener('DOMContentLoaded',()=>{
         for (const id of ['instagram','edit_instagram']) if (document.getElementById(id)) fields(id);
     });

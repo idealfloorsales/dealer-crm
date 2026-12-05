@@ -1,0 +1,35 @@
+name: Instagram background availability
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/instagram-background.yml']
+  pull_request:
+    paths: ['.github/workflows/instagram-background.yml']
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: crm-background-availability
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Wake CRM and verify background availability
+        shell: python
+        run: |
+          import json, time, urllib.request
+          for attempt in range(3):
+              try:
+                  with urllib.request.urlopen('https://dealer-crm.onrender.com/readyz', timeout=60) as response:
+                      state = json.load(response)
+                  if state.get('ready') is True:
+                      print('CRM is available; persistent background queues can continue.')
+                      break
+              except Exception:
+                  pass
+              if attempt == 2:
+                  raise SystemExit('CRM did not become ready; check Render availability.')
+              time.sleep(5)

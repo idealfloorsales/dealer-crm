@@ -214,7 +214,15 @@ async function analyzeMulti(input,inspect,directory,get=download,sample=frames,c
     },directory,get,sample,next=>checkpoint({...next,incomplete:Boolean(next.incomplete||scanIncomplete),...evidence(),multiRevision:input.multiRevision,skipOwn:input.skipOwn}),MULTI_FRAME_BATCH);
     return {...outcome,status:scanIncomplete&&outcome.status==='no_match'?'partial':outcome.status,...evidence(),...(outcome.remaining?{remaining:{...outcome.remaining,incomplete:Boolean(outcome.remaining.incomplete||scanIncomplete),...evidence(),multiRevision:input.multiRevision,skipOwn:input.skipOwn}}:{})};
 }
-if (require.main===module) process.once('message',async ({input,codes,directory,competitors=[],logoCacheFile})=>{
+async function archivedDownload(value,maxBytes,files,directory){
+    const file=files?.[value];
+    if(!file)return download(value,maxBytes);
+    const path=require('node:path'),fs=require('node:fs/promises');
+    if(!/^crm-archive:[a-f0-9]{64}$/.test(value)||path.dirname(file)!==directory||!/^archive-[a-f0-9]{64}\.bin$/.test(path.basename(file)))throw Error('invalid archive');
+    if((await fs.stat(file)).size>maxBytes)throw Error('media too large');
+    return fs.readFile(file);
+}
+if (require.main===module) process.once('message',async ({input,codes,directory,competitors=[],logoCacheFile,archiveFiles={}})=>{
     let recognizer;
     let result={status:'unavailable'};
     try {
@@ -226,11 +234,11 @@ if (require.main===module) process.once('message',async ({input,codes,directory,
             await review.capture(buffer,meta);
             return recognize(buffer,meta);
         };
-        result=await scan(input,inspect,directory,download,frames,remaining=>process.send({type:'checkpoint',remaining}));
+        result=await scan(input,inspect,directory,(value,max)=>archivedDownload(value,max,archiveFiles,directory),frames,remaining=>process.send({type:'checkpoint',remaining}));
         if(review.samples.length)result.geminiSamples=review.samples;
     } finally {
         await recognizer?.close();
         process.send({type:'result',result},()=>process.disconnect());
     }
 });
-module.exports={analyze,analyzeMulti,inspector,readPrint,skuIndex,frames,memoInspect,VISUAL_REVISION,FRAME_STEP,MULTI_FRAME_BATCH};
+module.exports={analyze,analyzeMulti,inspector,readPrint,skuIndex,frames,memoInspect,VISUAL_REVISION,FRAME_STEP,MULTI_FRAME_BATCH,download,archivedDownload};

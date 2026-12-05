@@ -2,7 +2,7 @@
 
 const {fork} = require('node:child_process');
 const {randomUUID} = require('node:crypto');
-const {mkdtemp,rm} = require('node:fs/promises');
+const {mkdtemp,rm,writeFile} = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const {VISUAL_REVISION,FRAME_STEP}=require('./instagram-visual');
@@ -10,7 +10,7 @@ const {catalog,mergeEvidence}=require('./instagram-competitor-vision');
 const {heavyGate}=require('./heavy-work');
 
 let logoCacheDir;
-async function processMedia(input,codes,competitors=[]) {
+async function processMedia(input,codes,competitors=[],mediaStore) {
     if(competitors.length&&!logoCacheDir){
         logoCacheDir=await mkdtemp(path.join(os.tmpdir(),'crm-ig-logos-'));
         process.once('exit',()=>{try{require('node:fs').rmSync(logoCacheDir,{recursive:true,force:true});}catch(_){}});
@@ -18,6 +18,14 @@ async function processMedia(input,codes,competitors=[]) {
     const logoCacheFile=competitors.length?path.join(logoCacheDir,'templates.bin'):undefined;
     const directory=await mkdtemp(path.join(os.tmpdir(),'crm-ig-'));
     try {
+        const archiveFiles={};
+        for(const asset of input.assets||[])for(const role of ['url','thumbnail']){
+            const value=asset[role],key=typeof value==='string'&&value.match(/^crm-archive:([a-f0-9]{64})$/)?.[1];
+            if(!key||archiveFiles[value])continue;
+            if(!mediaStore)throw Error('Archive unavailable');
+            const {buffer}=await mediaStore.get(key),file=path.join(directory,'archive-'+key+'.bin');
+            await writeFile(file,buffer,{mode:0o600});archiveFiles[value]=file;
+        }
         return await new Promise((resolve,reject)=>{
             const child=fork(require.resolve('./instagram-visual'),[],{
                 execArgv:['--max-old-space-size=80'],stdio:['ignore','ignore','ignore','ipc'],
@@ -38,7 +46,7 @@ async function processMedia(input,codes,competitors=[]) {
                 else if(checkpoint) resolve({status:'continuing',remaining:checkpoint});
                 else reject(Error('Recognition interrupted'));
             });
-            child.send({input,codes,directory,competitors,logoCacheFile});
+            child.send({input,codes,directory,competitors,logoCacheFile,archiveFiles});
         });
     } finally { await rm(directory,{force:true,recursive:true}); }
 }
@@ -48,17 +56,18 @@ async function checkBatch(input,codes,recognize) {
     const nextVideo=assets.findIndex(asset=>asset.video);
     const count=nextVideo===0 ? 1 : Math.min(3,nextVideo<0 ? assets.length : nextVideo);
     let result;
-    try { result=await recognize({assets:assets.slice(0,count),incomplete:false,examined:Boolean(input.examined)},codes); }
+    try { result=await recognize({assets:assets.slice(0,count),incomplete:false,examined:Boolean(input.examined),...(input.wantGeminiSample?{wantGeminiSample:true}:{})},codes); }
     catch (_) { result={status:'unavailable'}; }
-    if (result.status==='matched') return {result};
-    if(result.status==='continuing' && result.remaining?.assets?.length) return {remaining:{
+    const review=result.geminiSamples?.length?{geminiSamples:result.geminiSamples}:{};
+    if (result.status==='matched') return {...review,result};
+    if(result.status==='continuing' && result.remaining?.assets?.length) return {...review,remaining:{
         assets:[...result.remaining.assets,...assets.slice(count)],
         incomplete:Boolean(input.incomplete || result.remaining.incomplete),examined:Boolean(input.examined || result.remaining.examined)
     }};
     const examined=Boolean(input.examined || result.status!=='unavailable');
     const incomplete=Boolean(input.incomplete || result.status!=='no_match');
-    if (count<assets.length) return {remaining:{assets:assets.slice(count),incomplete,examined}};
-    return {result:{status:!examined ? 'unavailable' : incomplete ? 'partial' : 'no_match'}};
+    if (count<assets.length) return {...review,remaining:{assets:assets.slice(count),incomplete,examined}};
+    return {...review,result:{status:!examined ? 'unavailable' : incomplete ? 'partial' : 'no_match'}};
 }
 
 async function checkMultiBatch(input,codes,recognize,records){
@@ -169,7 +178,7 @@ function memoryAvailable(){
     }catch(_){}
     return process.memoryUsage().rss<332*1024*1024;
 }
-function install({History,Product,CompRef,mongoose,reviewer,recognize=processMedia,canRun=memoryAvailable,gate=heavyGate}) {
+function install({History,Product,CompRef,mongoose,reviewer,mediaStore,recognize=(input,codes,records)=>processMedia(input,codes,records,mediaStore),canRun=memoryAvailable,gate=heavyGate}) {
     let busy=false, skuCache=[], cachedUntil=0, turn=0;
     const getCatalog=installCatalog(CompRef);
     async function enqueue(username,posts) {
@@ -216,7 +225,7 @@ function install({History,Product,CompRef,mongoose,reviewer,recognize=processMed
             const lease=randomUUID();
             const claim=filter=>History.findOneAndUpdate(filter,
                 {$set:{visualDue:new Date(Date.now()+150000),visualLease:lease}},
-                {sort:{visualDue:1,timestamp:-1},new:true}).select('+visualInput').lean();
+                {sort:{visualDue:1,timestamp:-1},new:true}).select('+visualInput +mediaArchive').lean();
             const now=new Date(),directory=await getCatalog();
             const multi=Boolean(directory?.records.length);
             const due=multi?{visualDue:{$lte:now},$or:[{'visual.status':'queued'},{'competitorVisual.status':'queued'}]}:{visualDue:{$lte:now},'visual.status':'queued'};
@@ -225,7 +234,20 @@ function install({History,Product,CompRef,mongoose,reviewer,recognize=processMed
                 job=await claim({...due,...priority});
                 if(job)break;
             }
+            if(!job&&mediaStore&&reviewer){
+                // Free-tier AI has a small daily budget. Revisit saved stories
+                // when its queue has room instead of losing skipped evidence.
+                const deferred=await History.findOne({kind:'story','mediaArchive.state':'stored','geminiReview.status':{$exists:false},
+                    'visual.status':{$in:['no_match','partial','unavailable']}}).sort({timestamp:1}).select('+mediaArchive').lean();
+                if(deferred&&await reviewer.canSample(deferred).catch(()=>false)){
+                    const files=deferred.mediaArchive.files||[],bySlide=new Map();
+                    for(const f of files){if(!bySlide.has(f.slide))bySlide.set(f.slide,{slide:f.slide,video:false});const a=bySlide.get(f.slide);a[f.role]='crm-archive:'+f.key;if(f.role==='url')a.video=f.mime==='video/mp4';}
+                    await History.updateOne({_id:deferred._id,'geminiReview.status':{$exists:false},visualLease:{$exists:false}},
+                        {$set:{visual:{status:'queued'},'competitorVisual.status':'queued',visualInput:{assets:[...bySlide.values()]},visualDue:now}});
+                }
+            }
             if (!job) return false;
+            if(job.mediaArchive?.files?.length)job.visualInput=require('./instagram-media-archive').storedInput(job.visualInput,job.mediaArchive.files);
             if(job.textMatch&&!multi){
                 await History.updateOne({_id:job._id,visualLease:lease},{$unset:{visual:1,visualInput:1,visualDue:1,visualLease:1,visualSourceAt:1}});
                 return true;
@@ -269,7 +291,8 @@ function install({History,Product,CompRef,mongoose,reviewer,recognize=processMed
                 if(saved.modifiedCount)console.info('Instagram multi-brand visual batch '+JSON.stringify({status:rivalStatus,kind:job.kind||'post',video:Boolean(start.assets?.[0]?.video),elapsedMs:Date.now()-started,nextFrame:outcome.remaining?.assets?.[0]?.progress?.nextFrame||0,competitors:(evidence.competitorMatches||[]).length,own:Boolean(own||job.textMatch)}));
                 return true;
             }
-            const {remaining,result}=job.visualInput?.assets?.length ? await checkBatch(job.visualInput,skuCache,recognize) : {result:{status:'unavailable'}};
+            const wantGeminiSample=Boolean(reviewer&&await reviewer.canSample(job).catch(()=>false));
+            const {remaining,result,geminiSamples}=job.visualInput?.assets?.length ? await checkBatch({...job.visualInput,wantGeminiSample},skuCache,recognize) : {result:{status:'unavailable'}};
             // Release processed URLs. Large albums resume at their next unseen slide.
             const progress=remaining?.assets[0]?.progress;
             const update=remaining ? {
@@ -281,6 +304,7 @@ function install({History,Product,CompRef,mongoose,reviewer,recognize=processMed
                 $unset:{visualInput:1,visualDue:1,visualLease:1,visualSourceAt:1}
             };
             const saved=await History.updateOne({_id:job._id,visualLease:lease},update);
+            if(saved.modifiedCount&&wantGeminiSample&&geminiSamples?.length)await reviewer.enqueue(job,geminiSamples).catch(()=>{});
             if(result && saved.modifiedCount) console.info('Instagram visual completed '+JSON.stringify({kind:job.kind || 'post',status:result.status,method:result.method || '',revision:VISUAL_REVISION}));
             return true;
         } catch (error) { console.warn('Instagram visual check interrupted',error.name); }

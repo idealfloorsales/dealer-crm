@@ -208,6 +208,7 @@ function registerBackups({app, connection, EJSON, User, AuditLog, requireAdmin, 
     }
     timer = setInterval(tick,15*60*1000);timer.unref?.();
     const initial = setTimeout(tick,60000);initial.unref?.();
-    return {stop(){clearInterval(timer);clearTimeout(initial);},runDrive,tick};
+    const instagramMediaStore=require('./instagram-media-store').createMediaStore({connection,token,google});
+    return {stop(){clearInterval(timer);clearTimeout(initial);},runDrive,tick,instagramMediaStore};
 }
 module.exports = {registerBackups, message};

@@ -8,6 +8,7 @@ on:
       - 'test/dealer-route-browser.test.js'
       - 'test/data-integrity-browser.test.js'
       - 'test/dealer-filter-browser.test.js'
+      - 'test/instagram-automation-browser.test.js'
       - 'test/fixtures/dealer-route.js'
       - 'test/fixtures/sales-radar.js'
       - '.github/workflows/ui-design-checks.yml'
@@ -30,7 +31,7 @@ jobs:
       - name: Verify actual page HTML and shared styles in Chromium
         env:
           CRM_UI_SCREENSHOTS: ${{ runner.temp }}/crm-ui-screens
-        run: NODE_PATH="$RUNNER_TEMP/crm-ui/node_modules" node --test --test-concurrency=1 test/ui-design-browser.test.js test/sales-radar-browser.test.js test/dealer-route-browser.test.js test/data-integrity-browser.test.js test/dealer-filter-browser.test.js
+        run: NODE_PATH="$RUNNER_TEMP/crm-ui/node_modules" node --test --test-concurrency=1 test/ui-design-browser.test.js test/sales-radar-browser.test.js test/dealer-route-browser.test.js test/data-integrity-browser.test.js test/dealer-filter-browser.test.js test/instagram-automation-browser.test.js
       - name: Retain static visual review screenshots
         if: always()
         uses: actions/upload-artifact@v4

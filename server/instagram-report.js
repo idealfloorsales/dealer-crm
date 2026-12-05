@@ -97,7 +97,7 @@ function publicGemini(post,competitors,ideal,brands){
     for(const match of review.matches||[]){
         const own=match.brandId==='OWN';
         const name=own?'IDEAL FLOOR':competitors.find(c=>c.ids?.has(String(match.brandId)))?.name;
-        if(!name||own&&ideal||!own&&brands.includes(name))continue;
+        if(!name||own&&(ideal||post.manualReview?.decision==='rejected')||!own&&brands.includes(name))continue;
         if(!['logo','lettering'].includes(match.method))continue;
         matches.push({brand:name,own,method:match.method,source:match.source,slide:match.slide,seconds:match.seconds});
     }
@@ -122,18 +122,21 @@ function classify(posts, products, competitors, revealProducts=true) {
         const competitorEvidence=[];
         const brands=competitors.filter(c=>{
             const text=Boolean(c.pattern?.test(prose)||accounts.some(a=>c.accounts?.has(a)));
-            const matches=(post.competitorVisual?.matches||[]).filter(m=>c.ids?.has(String(m.brandId)));
+            const matches=[...(post.competitorVisual?.matches||[]),...(post.geminiReview?.matches||[]).filter(m=>m.verified===true)].filter(m=>c.ids?.has(String(m.brandId)));
             for(const m of matches)competitorEvidence.push({brand:c.name,method:m.method,source:m.source,slide:m.slide,seconds:m.seconds});
             if(text)competitorEvidence.push({brand:c.name,method:'caption'});
             return text||matches.length>0;
         }).map(c=>c.name);
-        const ideal=Boolean(hasBrand || skus.length || post.visual?.status==='matched' || post.manualReview?.confirmed===true);
+        const autoOwn=(post.geminiReview?.matches||[]).some(m=>m.brandId==='OWN'&&m.verified===true);
+        const ideal=post.manualReview?.decision==='rejected'?false:Boolean(hasBrand || skus.length || post.visual?.status==='matched' || post.manualReview?.confirmed===true || autoOwn);
         const interactions = [post.likeCount, post.commentsCount].every(Number.isFinite)
             ? post.likeCount + post.commentsCount : null;
         return { id: post.id, username: post.username, day: dayOf(post.timestamp), skus:revealProducts ? skus : [], namedSkus:revealProducts ? namedSkus : [],
+            archive:require('./instagram-media-archive').publicArchive(post.mediaArchive,post.username,post.id),
             brands,competitorEvidence,competitorStatus:competitors.length?(post.competitorVisual?.status||'not_checked'):undefined, ideal,
             geminiReview:publicGemini(post,competitors,ideal,brands),
             manualConfirmed:post.manualReview?.confirmed===true,
+            manuallyRejected:post.manualReview?.decision==='rejected',autoRecognized:autoOwn,
             kind:post.kind || 'post',visual:publicVisual(post),
             visualSku:revealProducts && post.visual?.status==='matched' && post.visual.method==='sku' ? post.visual.sku : undefined,
             interactions, url: /^https:\/\/(?:www\.)?instagram\.com\//i.test(post.permalink) ? post.permalink : '' };
@@ -146,18 +149,21 @@ function install(options) {
         kind:String, permalink: String, textMatch: Boolean, likeCount: Number, commentsCount: Number,
         visual: {type:new mongoose.Schema({status:String,method:String,sku:String,source:String,slide:Number,seconds:Number,revision:Number,checkedThrough:Number,checkedAt:Date},{_id:false})},
         competitorVisual:{type:new mongoose.Schema({status:String,revision:String,checkedAt:Date,matches:[{_id:false,brandId:String,method:String,source:String,slide:Number,seconds:Number}]},{_id:false})},
-        geminiReview:{type:new mongoose.Schema({status:String,checkedAt:Date,expiresAt:Date,sampleCount:Number,matches:[{_id:false,brandId:String,method:String,source:String,slide:Number,seconds:Number}]},{_id:false})},
-        manualReview:{type:new mongoose.Schema({confirmed:Boolean,reviewedAt:Date,reviewedBy:String,reason:String},{_id:false})},
-        manualReviewHistory:{type:[new mongoose.Schema({confirmed:Boolean,reviewedAt:Date,reviewedBy:String,reason:String},{_id:false})],select:false,default:undefined},
+        geminiReview:{type:new mongoose.Schema({status:String,checkedAt:Date,expiresAt:Date,sampleCount:Number,matches:[{_id:false,brandId:String,method:String,source:String,slide:Number,seconds:Number,verified:Boolean,visibleText:String}]},{_id:false})},
+        manualReview:{type:new mongoose.Schema({confirmed:Boolean,decision:String,reviewedAt:Date,reviewedBy:String,reason:String},{_id:false})},
+        manualReviewHistory:{type:[new mongoose.Schema({confirmed:Boolean,decision:String,reviewedAt:Date,reviewedBy:String,reason:String},{_id:false})],select:false,default:undefined},
+        mediaArchive:{type:mongoose.Schema.Types.Mixed,select:false},archiveInput:{type:mongoose.Schema.Types.Mixed,select:false},archiveDue:{type:Date,select:false},archiveLease:{type:String,select:false},
         visualInput:{type:mongoose.Schema.Types.Mixed,select:false},visualLease:{type:String,select:false},visualDue:{type:Date,select:false},visualSourceAt:{type:Date,select:false} });
     schema.index({ username: 1, id: 1 }, { unique: true });
     schema.index({ username: 1, timestamp: 1 });
     schema.index({ visualDue:1, timestamp:-1 },{partialFilterExpression:{visualDue:{$type:'date'}}});
+    schema.index({ archiveDue:1, timestamp:-1 },{partialFilterExpression:{archiveDue:{$type:'date'}}});
     const History = mongoose.model('InstagramPostHistory', schema);
     installReview({...options,History});
     require('./competitor-analytics').install({...options,History,classify,competitorDirectory,periodCoverage});
     const reviewer=require('./instagram-gemini').install({History,CompRef,mongoose});
-    const visualQueue=require('./instagram-visual-queue').install({History,Product,CompRef,mongoose,reviewer});
+    const mediaArchive=require('./instagram-media-archive').install({...options,History,download:require('./instagram-visual').download});
+    const visualQueue=require('./instagram-visual-queue').install({History,Product,CompRef,mongoose,reviewer,mediaStore:options.mediaStore});
     app.put('/api/instagram/report/gemini-settings',options.requireAdmin,async(req,res)=>{
         const enabled=req.body?.enabled;
         if(typeof enabled!=='boolean'||enabled&&req.body?.confirmedFreeTier!==true)
@@ -181,6 +187,7 @@ function install(options) {
         });
         if (writes.length) {
             await History.bulkWrite(writes);
+            await mediaArchive.enqueue(username,posts).catch(error=>console.warn('Instagram media archive enqueue interrupted '+(error?.name||'Error')));
             // Publication counts must survive a failure of the optional recognition queue.
             // Media without recognition remains visibly unverified; later feed refreshes retry it.
             await visualQueue.enqueue(username,posts).catch(error=>console.warn('Instagram visual enqueue failed '+JSON.stringify({kind:error?.name||'Error'})));
@@ -350,7 +357,7 @@ function install(options) {
             const handles = [...new Set(dealers.flatMap(dealerHandles))];
             const ids = dealers.map(d => String(d._id));
             const [posts, snapshots, sales, daily, scans, connection] = await Promise.all([
-                History.find({ username: { $in: handles }, timestamp: { $gte: monthStart(before), $lt: monthStart(next) } }).select('username id timestamp caption textMatch visual kind permalink likeCount commentsCount manualReview geminiReview'+(canCompetitors?' competitorVisual':'')).lean(),
+                History.find({ username: { $in: handles }, timestamp: { $gte: monthStart(before), $lt: monthStart(next) } }).select('username id timestamp caption textMatch visual kind permalink likeCount commentsCount manualReview geminiReview +mediaArchive'+(canCompetitors?' competitorVisual':'')).lean(),
                 Snapshot.find({username:{$in:handles}}).select('username fetchedAt').lean(),
                 canSales ? Sales.find({ dealerId:{$in:ids}, month, isCustom:{$ne:true} }).select('dealerId fact').lean() : [],
                 canSales ? Daily.find({ dealer:{$in:ids},day:{$gte:month+'-01',$lte:month+'-31'} }).lean() : [],
