@@ -61,7 +61,7 @@ const {createRequire}=require('node:module');
 function monitorHarness(count,failLaunch=false){
  const source=fs.readFileSync(require.resolve('../server/instagram-stories'),'utf8');
  let clock=+now,doc=null,sequence=0;
- const launches=[],runs=new Map(),archived=[];
+ const launches=[],launchRequests=[],runs=new Map(),archived=[];
  const copy=x=>x==null?x:structuredClone(x);
  function apply(update){
    Object.assign(doc,copy(update.$set||{}));
@@ -75,6 +75,8 @@ function monitorHarness(count,failLaunch=false){
      if(filter.leaseId&&filter.leaseId!==doc.leaseId)return {matchedCount:0};
      if(filter.state&&filter.state!==doc.state)return {matchedCount:0};
      if(filter.leaseUntil&&!(+doc.leaseUntil<+filter.leaseUntil.$lt))return {matchedCount:0};
+     for(const key of ['actorId','runId'])if(filter[key]?.$exists===false&&doc[key]!==undefined)return {matchedCount:0};
+     if(filter.$or?.some(f=>f.leaseUntil)&&doc.leaseUntil&&+doc.leaseUntil>=clock)return {matchedCount:0};
      apply(update);return {matchedCount:1};
    },
    findOneAndUpdate(filter,update){
@@ -87,6 +89,7 @@ function monitorHarness(count,failLaunch=false){
  const dealers=Array.from({length:count},(_,i)=>({instagram:'dealer'+i}));
  const request=async(url,options)=>{
    if(url.includes('/actors/')){
+     launchRequests.push({url,method:options.method});
      const input=JSON.parse(options.body);launches.push(input);
      if(failLaunch===404)return {ok:false,status:404,json:async()=>({error:{type:'record-not-found',message:'Actor with this name was not found'}})};
      if(failLaunch)return {ok:false,status:402,json:async()=>({error:{type:'not-enough-usage-to-run-paid-actor'}})};
@@ -109,8 +112,37 @@ function monitorHarness(count,failLaunch=false){
  const monitor=module.exports.install({mongoose:{Schema:class{},model:()=>model,connection:{readyState:1}},
    Dealer:{find:()=>({select:()=>({lean:async()=>dealers})})},getWorkingDealerFilter:x=>x,
    archive:async(...args)=>archived.push(args),app:{get(){}},requireAdmin(){}});
- return {monitor,launches,archived,advance:ms=>clock+=ms,document:()=>copy(doc),setNextRunAt:value=>{doc.nextRunAt=value;},setLegacyMissing:()=>{doc.state='failed';doc.error='apify_http_404';delete doc.runId;}};
+ return {monitor,launches,launchRequests,archived,advance:ms=>clock+=ms,document:()=>copy(doc),setNextRunAt:value=>{doc.nextRunAt=value;},setJob:value=>{doc=copy(value);},setLegacyMissing:()=>{doc.state='failed';doc.error='apify_http_404';delete doc.runId;}};
 }
+test('story launches use the permanent Actor ID with the proven build and existing spending limit',async()=>{
+ const h=monitorHarness(10);
+ await h.monitor.tick();
+ assert.equal(h.launchRequests.length,1);
+ const request=h.launchRequests[0],url=new URL(request.url);
+ assert.equal(request.method,'POST');
+ assert.equal(url.origin,'https://api.apify.com');
+ assert.equal(url.pathname,'/v2/actors/K9fzgWN0Vx7SDEWxS/runs');
+ assert.equal(url.searchParams.get('build'),'0.1.13');
+ assert.equal(url.searchParams.get('maxTotalChargeUsd'),'0.2');
+ assert.equal(url.searchParams.has('token'),false);
+ assert.equal((await h.monitor.status()).state,'running');
+});
+test('the old slug failure recovers once without waiting another day',async()=>{
+ const h=monitorHarness(10);
+ h.setJob({_id:'apify-stories-monitor-v2',state:'provider_unavailable',error:'actor_unavailable',nextRunAt:new Date(+now+86400000)});
+ await h.monitor.tick();
+ assert.equal(h.launches.length,1);
+ assert.equal(h.document().actorId,'K9fzgWN0Vx7SDEWxS');
+ await h.monitor.tick();await h.monitor.tick();
+ assert.equal(h.launches.length,1);assert.equal((await h.monitor.status()).state,'completed');
+});
+test('recovery never restarts existing runs, uncertain launches or active leases',async()=>{
+ for(const extra of [{runId:'existing-run'},{error:'launch_uncertain'},{state:'starting'},{leaseUntil:new Date(+now+300000)}]){
+  const h=monitorHarness(10);
+  h.setJob({_id:'apify-stories-monitor-v2',state:'failed',error:'apify_http_404',nextRunAt:new Date(+now+86400000),...extra});
+  await h.monitor.tick();assert.equal(h.launches.length,0);
+ }
+});
 test('scheduler automatically completes the 75-account cycle and resumes only at the next interval',async()=>{
  const h=monitorHarness(75);
  for(let i=0;i<16;i++)await h.monitor.tick();
