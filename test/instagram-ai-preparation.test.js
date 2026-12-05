@@ -17,3 +17,13 @@ test('isolated preparation samples the end of a real video and removes temporary
   assert.ok(samples.every(s=>s.data.length<=120000&&s.source==='frame'));
  }finally{await rm(directory,{recursive:true,force:true});}
 });
+test('a longer audio track cannot move the final sample beyond the last 1fps video frame',async()=>{
+ const directory=await mkdtemp(path.join(os.tmpdir(),'crm-ai-audio-tail-'));
+ try{
+  const file=path.join(directory,'audio-tail.mp4');
+  await run('ffmpeg',['-nostdin','-loglevel','error','-f','lavfi','-i','color=c=blue:s=320x240:r=1:d=6',
+   '-f','lavfi','-i','anullsrc=r=44100:cl=mono','-t','6.25','-threads','1','-c:v','libx264','-pix_fmt','yuv420p','-c:a','aac',file],{timeout:15000});
+  const samples=await sampleVideo(await readFile(file),{slide:0});
+  assert.equal(samples.length,6);assert.equal(samples.at(-1).seconds,5);
+ }finally{await rm(directory,{recursive:true,force:true});}
+});
