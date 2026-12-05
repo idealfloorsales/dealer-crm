@@ -101,7 +101,9 @@ function publicGemini(post,competitors,ideal,brands){
         if(!['logo','lettering'].includes(match.method))continue;
         matches.push({brand:name,own,method:match.method,source:match.source,slide:match.slide,seconds:match.seconds});
     }
-    return {status,sampleCount:review.sampleCount||0,matches};
+    const visible=(review.matches||[]).filter(m=>m.brandId==='OWN'||competitors.some(c=>c.ids?.has(String(m.brandId))));
+    return {status,sampleCount:review.sampleCount||0,coverage:review.coverage,
+        result:visible.some(m=>m.verified===true)?'detected':visible.length?'uncertain':'not_detected',matches};
 }
 function classify(posts, products, competitors, revealProducts=true) {
     return posts.filter(p => p.timestamp && Number.isFinite(+new Date(p.timestamp))).map(post => {
@@ -149,11 +151,12 @@ function install(options) {
         kind:String, permalink: String, textMatch: Boolean, likeCount: Number, commentsCount: Number,
         visual: {type:new mongoose.Schema({status:String,method:String,sku:String,source:String,slide:Number,seconds:Number,revision:Number,checkedThrough:Number,checkedAt:Date},{_id:false})},
         competitorVisual:{type:new mongoose.Schema({status:String,revision:String,checkedAt:Date,matches:[{_id:false,brandId:String,method:String,source:String,slide:Number,seconds:Number}]},{_id:false})},
-        geminiReview:{type:new mongoose.Schema({status:String,checkedAt:Date,expiresAt:Date,sampleCount:Number,matches:[{_id:false,brandId:String,method:String,source:String,slide:Number,seconds:Number,verified:Boolean,visibleText:String}]},{_id:false})},
+        geminiReview:{type:new mongoose.Schema({status:String,checkedAt:Date,expiresAt:Date,sampleCount:Number,coverage:String,matches:[{_id:false,brandId:String,method:String,source:String,slide:Number,seconds:Number,verified:Boolean,visibleText:String}]},{_id:false})},
         manualReview:{type:new mongoose.Schema({confirmed:Boolean,decision:String,reviewedAt:Date,reviewedBy:String,reason:String},{_id:false})},
         manualReviewHistory:{type:[new mongoose.Schema({confirmed:Boolean,decision:String,reviewedAt:Date,reviewedBy:String,reason:String},{_id:false})],select:false,default:undefined},
         mediaArchive:{type:mongoose.Schema.Types.Mixed,select:false},archiveInput:{type:mongoose.Schema.Types.Mixed,select:false},archiveDue:{type:Date,select:false},archiveLease:{type:String,select:false},
         visualInput:{type:mongoose.Schema.Types.Mixed,select:false},visualLease:{type:String,select:false},visualDue:{type:Date,select:false},visualSourceAt:{type:Date,select:false} });
+    schema.add({aiPrepareDue:{type:Date,select:false},aiPrepareLease:{type:String,select:false}});
     schema.index({ username: 1, id: 1 }, { unique: true });
     schema.index({ username: 1, timestamp: 1 });
     schema.index({ visualDue:1, timestamp:-1 },{partialFilterExpression:{visualDue:{$type:'date'}}});
@@ -162,7 +165,8 @@ function install(options) {
     installReview({...options,History});
     require('./competitor-analytics').install({...options,History,classify,competitorDirectory,periodCoverage});
     const reviewer=require('./instagram-gemini').install({History,CompRef,mongoose});
-    const mediaArchive=require('./instagram-media-archive').install({...options,History,download:require('./instagram-visual').download});
+    const mediaArchive=require('./instagram-media-archive').install({...options,History,reviewer,download:require('./instagram-visual').download});
+    require('./instagram-ai-preparation').install({...options,History,reviewer});
     const visualQueue=require('./instagram-visual-queue').install({History,Product,CompRef,mongoose,reviewer,mediaStore:options.mediaStore});
     app.put('/api/instagram/report/gemini-settings',options.requireAdmin,async(req,res)=>{
         const enabled=req.body?.enabled;

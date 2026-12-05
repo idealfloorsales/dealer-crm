@@ -30,4 +30,4 @@ jobs:
         run: |
           command -v ffmpeg >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
           npm install --prefix "$RUNNER_TEMP/ig-vision" --no-package-lock --no-audit --no-fund --fetch-retries=2 --fetch-timeout=60000 sharp@0.34.5 jsfeat@0.0.8 tesseract.js@6.0.1 @tesseract.js-data/eng@1.0.0
-          NODE_PATH="$RUNNER_TEMP/ig-vision/node_modules" node --test test/instagram-visual.test.js test/instagram-competitor-image.test.js
+          NODE_PATH="$RUNNER_TEMP/ig-vision/node_modules" node --test test/instagram-visual.test.js test/instagram-competitor-image.test.js test/instagram-ai-preparation.test.js test/instagram-ai-batch.test.js test/instagram-media-archive.test.js

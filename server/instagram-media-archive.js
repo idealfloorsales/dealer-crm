@@ -25,7 +25,7 @@ function publicArchive(value,username,id){
         files:(value.files||[]).map((f,index)=>validKey(f.key)?{index,role:f.role,video:f.mime==='video/mp4',
             url:'/api/instagram/report/media/'+encodeURIComponent(username)+'/'+encodeURIComponent(id)+'/'+index}:null).filter(Boolean)};
 }
-function install({History,mediaStore,mongoose,app,Dealer,getDealerFilter,getWorkingDealerFilter,requirePermission,download}){
+function install({History,mediaStore,mongoose,app,Dealer,getDealerFilter,getWorkingDealerFilter,requirePermission,download,reviewer,sampleVideo=require('./instagram-ai-preparation').sampleVideo,gate=require('./heavy-work').heavyGate,canRun=require('./instagram-visual-queue').memoryAvailable}){
     if(!mediaStore)return {enqueue:async()=>{},tick:async()=>false};
     let busy=false;
     async function enqueue(username,posts){
@@ -58,10 +58,30 @@ function install({History,mediaStore,mongoose,app,Dealer,getDealerFilter,getWork
             const now=new Date();lease=randomUUID();
             job=await History.findOneAndUpdate({kind:'story','mediaArchive.state':{$in:['queued','retry']},archiveDue:{$lte:now}},
                 {$set:{archiveLease:lease,archiveDue:new Date(+now+300000)}},{sort:{timestamp:-1},new:true})
-                .select('username id +archiveInput +mediaArchive').lean();
+                .select('username id kind permalink timestamp textMatch visual competitorVisual geminiReview +archiveInput +mediaArchive').lean();
             if(!job)return false;
             const files=[...(job.mediaArchive?.files||[])];let incomplete=Boolean(job.archiveInput?.incomplete);
+            let sampled=Boolean(job.mediaArchive?.sampledVideo||job.geminiReview?.coverage==='representative'&&job.geminiReview.status==='checked');
             for(const asset of job.archiveInput?.assets||[]){
+                if(asset.video&&reviewer&&!files.some(f=>f.slide===asset.slide&&f.role==='url')){
+                    // Keep a bounded JPEG queue, never upload new full videos to Drive.
+                    if(!sampled){
+                        const release=canRun()&&gate.tryVisual();
+                        if(!release){
+                            await History.updateOne({_id:job._id,archiveLease:lease},{$set:{archiveDue:new Date(Date.now()+30000)},$unset:{archiveLease:1}});
+                            return false;
+                        }
+                        try{
+                            const buffer=await download(asset.url,MAX_BYTES);
+                            if(mediaType(buffer)!=='video/mp4')throw Error('invalid_media');
+                            const samples=await sampleVideo(buffer,asset);
+                            if(!await reviewer.enqueue({...job,mediaArchive:{state:'sampled'}},samples,{prepared:true}))throw Error('frames_not_queued');
+                        }finally{release();}
+                        sampled=true;
+                        await History.updateOne({_id:job._id,archiveLease:lease},{$set:{'mediaArchive.sampledVideo':true}});
+                    }
+                    continue;
+                }
                 for(const role of ['url','thumbnail']){
                     if(!asset[role]||files.some(f=>f.slide===asset.slide&&f.role===role))continue;
                     const key=keyOf(job.username,job.id,asset.slide,role);let stored;
@@ -79,8 +99,8 @@ function install({History,mediaStore,mongoose,app,Dealer,getDealerFilter,getWork
                     if(!saved.matchedCount)return false;
                 }
             }
-            if(!files.length)throw Error('media_unavailable');
-            const archive={state:incomplete?'partial':'stored',files,storedAt:new Date(),error:incomplete?'incomplete_source':''};
+            if(!files.length&&!sampled)throw Error('media_unavailable');
+            const archive={state:sampled?'sampled':incomplete?'partial':'stored',sampledVideo:sampled,files,storedAt:new Date(),error:incomplete?'incomplete_source':''};
             await History.updateOne({_id:job._id,archiveLease:lease},{$set:{mediaArchive:archive},$unset:{archiveInput:1,archiveDue:1,archiveLease:1}});
             // Renew failed/partial recognition from the saved copy, without
             // touching a leased worker or an already proven positive match.
