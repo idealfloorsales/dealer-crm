@@ -248,6 +248,18 @@ function install({History,Product,CompRef,mongoose,reviewer,mediaStore,recognize
                 }
             }
             if (!job) return false;
+            if(job.kind==='story'&&job.geminiReview?.coverage==='representative'&&job.geminiReview.status==='checked'){
+                // This is a sampled AI conclusion, never an assertion that every
+                // frame was scanned. Preserve any earlier positive local evidence.
+                const set={'competitorVisual.status':'sampled'};
+                if(job.visual?.status!=='matched')set.visual={status:'no_match',checkedAt:new Date()};
+                await History.updateOne({_id:job._id,visualLease:lease},{$set:set,$unset:{visualInput:1,visualDue:1,visualLease:1,visualSourceAt:1}});
+                return true;
+            }
+            if(job.mediaArchive?.state==='sampled'){
+                await History.updateOne({_id:job._id,visualLease:lease},{$set:{visualDue:new Date(Date.now()+5*60000)},$unset:{visualLease:1}});
+                return false;
+            }
             if(job.mediaArchive?.files?.length)job.visualInput=require('./instagram-media-archive').storedInput(job.visualInput,job.mediaArchive.files);
             if(job.textMatch&&!multi){
                 await History.updateOne({_id:job._id,visualLease:lease},{$unset:{visual:1,visualInput:1,visualDue:1,visualLease:1,visualSourceAt:1}});
@@ -321,4 +333,4 @@ function install({History,Product,CompRef,mongoose,reviewer,mediaStore,recognize
     setTimeout(poll,10000).unref();
     return {enqueue,tick};
 }
-module.exports={install,processMedia,checkBatch,checkMultiBatch,enqueueMulti,refreshQueuedInput,claimPlan,pollDelay};
+module.exports={install,processMedia,checkBatch,checkMultiBatch,enqueueMulti,refreshQueuedInput,claimPlan,pollDelay,memoryAvailable};

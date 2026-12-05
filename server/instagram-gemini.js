@@ -2,14 +2,15 @@
 // Optional second opinion for PUBLIC dealer media, including archived stories. No messages,
 // CRM records, captions, source URLs, user IDs, tools or paid-provider fallback.
 const {randomUUID}=require('node:crypto');
-const MODEL='gemini-3.5-flash-lite',DAILY_LIMIT=10,MAX_QUEUE=12,TTL=48*3600000;
-const MAX_SAMPLES=3,MAX_BASE64=120000;
+const {requestBatch,BATCH_SIZE,BATCH_WAIT_MS}=require('./instagram-ai-batch');
+const MODEL='gemini-3.5-flash-lite',DAILY_LIMIT=10,MAX_QUEUE=256,TTL=48*3600000;
+const MAX_SAMPLES=6,MAX_BASE64=120000;
 const pacific=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit'});
 const dayOf=now=>pacific.format(now);
 const eligible=(p,now=new Date())=>Boolean(p?._id&&((!p.kind||p.kind==='post')&&
     /^https:\/\/(?:www\.)?instagram\.com\/(?:p|reel|tv)\/[A-Za-z0-9_-]+\/?(?:\?[^#]*)?$/.test(p.permalink||'')||
-    p.kind==='story'&&p.mediaArchive?.state==='stored'&&/^https:\/\/(?:www\.)?instagram\.com\/stories\/[a-z0-9._]+\/\d+\/$/i.test(p.permalink||''))&&
-    Number.isFinite(+new Date(p.timestamp))&&+new Date(p.timestamp)<=+now&&(+new Date(p.timestamp)>=+now-31*86400000||p.mediaArchive?.state==='stored')&&
+    p.kind==='story'&&['stored','sampled'].includes(p.mediaArchive?.state)&&/^https:\/\/(?:www\.)?instagram\.com\/stories\/[a-z0-9._]+\/\d+\/$/i.test(p.permalink||''))&&
+    Number.isFinite(+new Date(p.timestamp))&&+new Date(p.timestamp)<=+now&&(+new Date(p.timestamp)>=+now-31*86400000||['stored','sampled'].includes(p.mediaArchive?.state))&&
     (!p.geminiReview?.status||(p.geminiReview.status==='queued'&&+new Date(p.geminiReview.expiresAt||0)<=+now))&&
     (!(p.textMatch||p.manualReview?.confirmed||p.visual?.status==='matched')||!p.competitorVisual?.matches?.length));
 function cleanSamples(samples){
@@ -76,24 +77,26 @@ function backoff(status){
 }
 // Only the existing sandboxed image worker uses sharp. The API key never
 // enters that child; a few bounded JPEGs travel back through IPC.
-function collector(enabled){
+function collector(enabled,limit=3){
     const samples=[];
     let lastVideo=-Infinity;
     return {samples,async capture(buffer,meta={}){
-        if(!enabled||samples.length>=MAX_SAMPLES)return;
+        if(!enabled||samples.length>=Math.min(limit,MAX_SAMPLES))return;
         const source=meta.source||'photo',slide=meta.slide||0;
-        if(source==='frame'&&meta.seconds-lastVideo<1)return;
+        if(source==='frame'&&limit===3&&meta.seconds-lastVideo<1)return;
         if(source!=='frame'&&samples.some(s=>s.source===source&&s.slide===slide))return;
         try{
             const sharp=require('sharp');
-            const jpg=await sharp(buffer,{limitInputPixels:30e6,failOn:'error'}).rotate().flatten({background:'#fff'})
-                .resize({width:720,height:720,fit:'inside',withoutEnlargement:true}).jpeg({quality:68}).toBuffer();
+            const image=sharp(buffer,{limitInputPixels:30e6,failOn:'error'}).rotate().flatten({background:'#fff'})
+                .resize({width:720,height:720,fit:'inside',withoutEnlargement:true});
+            let jpg=await image.clone().jpeg({quality:68}).toBuffer();
+            if(jpg.length>MAX_BASE64*0.75)jpg=await image.clone().jpeg({quality:45}).toBuffer();
             const [sample]=cleanSamples([{data:jpg.toString('base64'),source,slide,seconds:meta.seconds}]);
             if(sample){samples.push(sample);if(source==='frame')lastVideo=meta.seconds;}
         }catch(_){}
     }};
 }
-function install({mongoose,History,CompRef,env=process.env,fetcher=fetch,now=()=>new Date(),schedule=true}){
+function install({mongoose,History,CompRef,env=process.env,fetcher=fetch,now=()=>new Date(),schedule=true,batchWaitMs=schedule?BATCH_WAIT_MS:0}){
     const db=mongoose.connection,settings=db.collection('instagram_gemini_settings'),
         jobs=db.collection('instagram_gemini_jobs'),usage=db.collection('instagram_gemini_usage');
     let busy=false,indexed=false,initializing;
@@ -115,7 +118,7 @@ function install({mongoose,History,CompRef,env=process.env,fetcher=fetch,now=()=
         const config=await state(),day=dayOf(now());
         const [today,pending]=await Promise.all([usage.findOne({_id:day}),jobs.countDocuments({state:{$in:['waiting','running']}})]);
         return {configured:configured(),enabled:config.enabled===true&&configured(),dailyLimit:DAILY_LIMIT,used:today?.requests||0,
-            pending,pausedUntil:config.pausedUntil||null,model:MODEL};
+            pending,pausedUntil:config.pausedUntil||null,model:MODEL,batchSize:BATCH_SIZE};
     }
     async function setEnabled(enabled,userId){
         if(enabled&&!configured())throw Error('missing_key');
@@ -123,16 +126,45 @@ function install({mongoose,History,CompRef,env=process.env,fetcher=fetch,now=()=
         await settings.updateOne({_id:'settings'},{$set:{enabled,confirmedAt:now(),confirmedBy:String(userId)}},{upsert:true});
         return status();
     }
+    async function canPrepare(post){
+        if(!configured()||post?.kind!=='story'||post.mediaArchive?.state!=='stored'||
+            post.geminiReview?.coverage==='representative'||['checked','unavailable'].includes(post.geminiReview?.status))return false;
+        const candidate={...post,geminiReview:null};
+        if(!eligible(candidate,now()))return false;
+        const config=await state();if(config.enabled!==true)return false;
+        await ensureIndexes();
+        return await jobs.countDocuments({state:{$in:['waiting','running']}})<MAX_QUEUE;
+    }
     async function canSample(post){
+        // Stories use evenly distributed frames from the separate preparation worker.
+        if(post?.kind==='story')return false;
         if(!configured()||!eligible(post,now()))return false;
         const config=await state();if(config.enabled!==true)return false;
         await ensureIndexes();
         return await jobs.countDocuments({state:{$in:['waiting','running']}})<MAX_QUEUE;
     }
-    async function enqueue(post,samples){
+    async function enqueue(post,samples,{prepared=false}={}){
         const clean=cleanSamples(samples);
-        if(!clean.length||!await canSample(post))return false;
+        if(!clean.length)return false;
+        if(prepared){
+            // Persist public frames independently of provider pauses and the switch.
+            // The switch is enforced before any outbound model request.
+            if(!eligible({...post,geminiReview:null},now())||['checked','unavailable'].includes(post.geminiReview?.status))return false;
+            await ensureIndexes();
+            if(await jobs.countDocuments({state:{$in:['waiting','running']}})>=MAX_QUEUE)return false;
+        }else if(!await canSample(post))return false;
         const time=now(),id=String(post._id);
+        if(prepared){
+            const existing=await jobs.findOne({_id:id});
+            if(existing?.state==='running')return false;
+            const write=existing?{$set:{samples:clean,coverage:'representative',availableAt:time},$unset:{expiresAt:1}}:
+                {$setOnInsert:{historyId:post._id,state:'waiting',samples:clean,coverage:'representative',createdAt:time,availableAt:time,attempts:0}};
+            const saved=await jobs.updateOne(existing?{_id:id,state:'waiting'}:{_id:id},write,{upsert:!existing});
+            if(!saved.modifiedCount&&!saved.upsertedCount)return false;
+            await History.updateOne({_id:post._id,'geminiReview.status':{$nin:['checked','unavailable']}},
+                {$set:{geminiReview:{status:'queued',sampleCount:clean.length,coverage:'representative'}}});
+            return true;
+        }
         const saved=await jobs.updateOne({_id:id},{$setOnInsert:{historyId:post._id,state:'waiting',samples:clean,
             createdAt:time,availableAt:time,attempts:0}},{upsert:true});
         if(saved.upsertedCount)await History.updateOne({_id:post._id,$or:[{'geminiReview.status':{$exists:false}},
@@ -155,39 +187,48 @@ function install({mongoose,History,CompRef,env=process.env,fetcher=fetch,now=()=
             await ensureIndexes();
             const today=await usage.findOne({_id:dayOf(time)});
             if((today?.requests||0)>=DAILY_LIMIT)return false;
-            const lease=randomUUID();
-            const claim=await jobs.findOneAndUpdate({availableAt:{$lte:time},$or:[{state:'waiting'},{state:'running',leaseUntil:{$lte:time}}]},
-                {$set:{state:'running',lease,leaseUntil:new Date(+time+120000)}},{sort:{createdAt:1},returnDocument:'after',includeResultMetadata:false});
-            const job=claim&&Object.prototype.hasOwnProperty.call(claim,'value')?claim.value:claim;
-            if(!job)return false;
-            const filter={_id:job._id,lease};
-            const post=await History.findById(job.historyId).select('kind permalink timestamp geminiReview +mediaArchive').lean();
-            if(!post||!eligible({...post,geminiReview:null},time)||
-                ['checked','unavailable'].includes(post.geminiReview?.status)){
-                await jobs.deleteOne(filter);return false;
+            const lease=randomUUID(),batch=[];
+            for(let i=0;i<BATCH_SIZE;i++){
+                const claim=await jobs.findOneAndUpdate({availableAt:{$lte:time},$or:[{state:'waiting'},{state:'running',leaseUntil:{$lte:time}}]},
+                    {$set:{state:'running',lease,leaseUntil:new Date(+time+120000)}},{sort:{createdAt:1},returnDocument:'after',includeResultMetadata:false});
+                const job=claim&&Object.prototype.hasOwnProperty.call(claim,'value')?claim.value:claim;
+                if(!job)break;
+                const filter={_id:job._id,lease};
+                const post=await History.findById(job.historyId).select('kind permalink timestamp geminiReview +mediaArchive').lean();
+                const candidate=post&&{...post,geminiReview:null,...(job.coverage==='representative'?{mediaArchive:{state:'sampled'}}:{})};
+                if(!post||!eligible(candidate,time)||['checked','unavailable'].includes(post.geminiReview?.status)){
+                    await jobs.deleteOne(filter);continue;
+                }
+                const clean=cleanSamples(job.samples);
+                if(!clean.length){
+                    await History.updateOne({_id:job.historyId},{$set:{geminiReview:{status:'unavailable',checkedAt:time,sampleCount:0}}});
+                    await jobs.deleteOne(filter);continue;
+                }
+                batch.push({job,filter,samples:clean});
             }
-            const clean=cleanSamples(job.samples);
-            if(!clean.length){
-                await History.updateOne({_id:job.historyId},{$set:{geminiReview:{status:'unavailable',checkedAt:time,sampleCount:clean.length}}});
-                await jobs.deleteOne(filter);return false;
-            }
+            if(!batch.length)return false;
+            const release=async availableAt=>{for(const b of batch)await jobs.updateOne(b.filter,{$set:{state:'waiting',availableAt},$unset:{lease:1,leaseUntil:1}});};
+            if(batch.length<BATCH_SIZE&&+time-+new Date(batch[0].job.createdAt)<batchWaitMs){await release(time);return false;}
             const brands=publicBrands(await CompRef.find({}).select('name').lean());
             // Read the switch again before reserving a request. No billing
             // changes are made here; only the owner can verify Free tier.
             if((await state()).enabled!==true||!await reserve(time)){
-                await jobs.updateOne(filter,{$set:{state:'waiting',availableAt:new Date(+time+60000)},$unset:{lease:1,leaseUntil:1}});
+                await release(new Date(+time+60000));
                 return false;
             }
-            await jobs.updateOne(filter,{$inc:{attempts:1}});
+            for(const b of batch)await jobs.updateOne(b.filter,{$inc:{attempts:1}});
             try{
-                const matches=await requestReview({key:env.GEMINI_API_KEY.trim(),samples:clean,brands,fetcher});
-                await History.updateOne({_id:job.historyId},{$set:{geminiReview:{status:'checked',checkedAt:now(),sampleCount:clean.length,matches}}});
-                await jobs.deleteOne(filter);
-                console.info('Instagram Gemini review completed suggestions='+matches.length);
+                const results=await requestBatch({key:env.GEMINI_API_KEY.trim(),groups:batch,brands,fetcher,model:MODEL,cleanSamples,decode});
+                for(const [i,b] of batch.entries()){
+                    const matches=results[i];
+                    await History.updateOne({_id:b.job.historyId},{$set:{geminiReview:{status:'checked',checkedAt:now(),sampleCount:b.samples.length,matches,coverage:b.job.coverage}}});
+                    await jobs.deleteOne(b.filter);
+                }
+                console.info('Instagram Gemini batch completed publications='+batch.length+' suggestions='+results.reduce((sum,m)=>sum+m.length,0));
             }catch(error){
                 const delay=backoff(error.status),retryAt=new Date(+now()+delay);
                 await settings.updateOne({_id:'settings'},{$max:{pausedUntil:retryAt}});
-                await jobs.updateOne(filter,{$set:{state:'waiting',availableAt:retryAt},$unset:{lease:1,leaseUntil:1}});
+                await release(retryAt);
                 console.warn('Instagram Gemini review delayed '+(Number.isInteger(error.status)?error.status:'response_error'));
             }
             return true;
@@ -196,6 +237,6 @@ function install({mongoose,History,CompRef,env=process.env,fetcher=fetch,now=()=
     }
     if(schedule){console.info('Instagram Gemini integration configured='+configured()+' mode=admin-opt-in');
         setTimeout(async()=>{if(configured())await ensureIndexes().catch(()=>{});await tick();},25000).unref();setInterval(tick,60000).unref();}
-    return {status,setEnabled,canSample,enqueue,tick,reserve};
+    return {status,setEnabled,canSample,canPrepare,enqueue,tick,reserve};
 }
 module.exports={install,eligible,cleanSamples,publicBrands,decode,requestReview,collector,backoff,dayOf,MODEL,DAILY_LIMIT,MAX_QUEUE};

@@ -119,7 +119,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const registered=new Set((row.recordedCompetitors||[]).map(brandKey));
         const unlistedBrands=groupPosts(rivals,p=>p.brands.filter(b=>!registered.has(brandKey(b))));
         const rivalPending=posts.filter(p=>!p.competitorStatus||['queued','not_checked'].includes(p.competitorStatus)).length;
-        const rivalPartial=posts.filter(p=>['partial','unavailable'].includes(p.competitorStatus)).length;
+        const rivalPartial=posts.filter(p=>['partial','unavailable','sampled'].includes(p.competitorStatus)).length;
         const feedKnown = row.coverage ? row.coverage.total>0 && row.coverage.checked===row.coverage.total :
             posts.length>0 || (row.hasMonthCheck ?? (row.checked && monthFormat.format(new Date(row.checked))===data.month));
         const outstanding=posts.filter(p=>!p.ideal&&!p.manuallyRejected && p.visual?.status!=='no_match');
@@ -220,11 +220,14 @@ document.addEventListener('DOMContentLoaded', () => {
             const label=ai.matches.map(m=>m.brand+(m.method==='logo'?' · возможный логотип':' · возможная надпись')+
                 (m.source==='frame'&&Number.isFinite(m.seconds)?' · '+Math.floor(m.seconds/60)+':'+String(Math.floor(m.seconds%60)).padStart(2,'0'):'')).join('; ');
             line.append(elem('small','Gemini: '+label+' · дополнительная находка, без автоматического зачёта','ig-ai-candidate'));
+        }else if(ai?.coverage==='representative'&&ai.status==='checked'){
+            const result={detected:'Бренды распознаны автоматически',uncertain:'Есть неоднозначная находка',not_detected:'В проверенных кадрах бренды не обнаружены'}[ai.result]||'Проверка завершена';
+            line.append(elem('small','ИИ: '+result+' · кадров: '+ai.sampleCount+' · краткое упоминание между кадрами может быть пропущено','ig-ai-candidate'));
         }else if(review&&ai){
             line.append(elem('small',({queued:'Gemini: в очереди',checked:'Gemini: нет новых кандидатов в выбранных кадрах',expired:'Gemini: срок хранения кадров истёк',unavailable:'Gemini: дополнительная проверка недоступна'})[ai.status]||'Gemini: статус неизвестен','ig-ai-candidate'));
         }
         if(post.archive){
-            const labels={stored:'Медиа сохранено',queued:'Сохраняется в архив',retry:'Сохранение отложено — повтор автоматически',partial:'Сохранена доступная часть'};
+            const labels={stored:'Медиа сохранено',sampled:ai?.status==='checked'?'Видео не хранится · результат сохранён':'Видео не хранится · кадры в очереди ИИ',queued:'Подготовка медиа',retry:'Обработка отложена — повтор автоматически',partial:'Сохранена доступная часть'};
             line.append(elem('small',labels[post.archive.state]||'Архив недоступен','ig-archive-state'));
             const file=post.archive.files?.find(f=>f.video)||post.archive.files?.find(f=>f.role==='url')||post.archive.files?.[0];
             if(file){const saved=elem('button',file.video?'Смотреть сохранённое видео':'Открыть сохранённое фото','ig-check');saved.type='button';saved.onclick=()=>openSaved(post,file);line.append(saved);}
@@ -513,7 +516,7 @@ document.addEventListener('DOMContentLoaded', () => {
             settings.pausedUntil&&+new Date(settings.pausedUntil)>Date.now()?'Пауза по квоте / доступу':'Включён';
         note.textContent=settings.unavailable?'Локальное распознавание продолжает работать.':
             'Проверено в этой выборке: '+checked+' · кандидаты: '+candidates+' · очередь CRM: '+(settings.pending||0)+' · запросы сегодня: '+(settings.used||0)+' / '+(settings.dailyLimit||10)+
-            '. Публичные посты, Reels и сохранённые сторис, выбранные кадры. Точное читаемое название при высокой уверенности учитывается автоматически; остальные находки — без автоматического зачёта. Очередь сохраняется при паузе. Google Free может использовать контент для улучшения продуктов.';
+            '. До '+(settings.batchSize||1)+' публикаций за запрос, результат каждой проверяется отдельно. Видео: кадры по всей длительности; краткое упоминание между кадрами может быть пропущено. Точное читаемое название при высокой уверенности учитывается автоматически; остальные находки — без автоматического зачёта. Кадры удаляются из очереди после успешной проверки. Google Free может использовать контент для улучшения продуктов.';
         if(settings.enabled&&settings.pausedUntil&&+new Date(settings.pausedUntil)>Date.now())note.textContent+=' Повтор после '+checkedDate.format(new Date(settings.pausedUntil))+'.';
         button.textContent=settings.enabled?'Отключить Gemini':'Включить бесплатную проверку';
         button.onclick=async()=>{
@@ -556,13 +559,14 @@ document.addEventListener('DOMContentLoaded', () => {
         const unique=new Map();for(const row of rows)for(const post of row.posts)if(post.kind==='story'&&post.day.startsWith(data.month))unique.set(post.username+'/'+post.id,post);
         const saved=[...unique.values()].filter(p=>p.archive?.state==='stored').length;
         const saving=[...unique.values()].filter(p=>p.archive?.state==='queued').length;
-        const archiveProblems=unique.size-saved-saving;
+        const sampled=[...unique.values()].filter(p=>p.archive?.state==='sampled').length;
+        const archiveProblems=unique.size-saved-saving-sampled;
         const time=v=>v?checkedDate.format(new Date(v)):'—';
         el('stories-note').textContent=(stories.intervalHours===24?'Автосбор раз в сутки':'Автосбор каждые '+(stories.intervalHours||24)+' ч')+' · текущий цикл: '+cycle.length+' / '+handles.size+' страниц обработано, '+verified+' подтверждено, '+(cycle.length-verified)+' частично или недоступно. '+
             'Начало: '+time(stories.startedAt)+'. '+(stories.nextRunAt?'Следующий цикл: '+time(stories.nextRunAt)+'. ':'')+
             'За выбранный месяц: '+media.received+' сторис, IDEAL FLOOR: '+media.matched+', ожидают распознавания: '+media.queued+'. '+
             'История сторис до включения регулярного мониторинга может быть неполной.';
-        el('stories-note').textContent+=' Архив медиа: сохранено '+saved+' / '+unique.size+', сохраняется '+saving+', отложено или неполно '+archiveProblems+'. Копии открываются внутри карточки дилера.';
+        el('stories-note').textContent+=' Медиа: сохранено '+saved+', видео без хранения '+sampled+', подготавливается '+saving+', отложено или неполно '+archiveProblems+'. Новые видео обрабатываются по кадрам и не загружаются на Google Диск. Прежние копии пока сохранены.';
         if(data.canManageConnection&&stories.costUsd!=null)el('stories-note').textContent+=' Стоимость текущего цикла: $'+Number(stories.costUsd).toFixed(3)+'.';
         if(data.canManageConnection&&stories.error)el('stories-note').textContent+=' Код проверки: '+stories.error+'.';
         if(stories.state==='provider_unavailable')el('stories-note').textContent+=' Apify не находит настроенный сборщик сторис. Новые сторис не загружаются; ранее сохранённая история доступна. Администратору нужно проверить доступность сборщика в Apify.';

@@ -96,3 +96,16 @@ test('queue does not start OCR under memory pressure and stores a matched job on
  assert.deepEqual(calls[1].filter,{_id:'fresh',visualLease:lease});
  assert.equal(calls[1].update.$set.visual.status,'matched');
 });
+test('completed representative AI checks release queued local work without losing existing own-brand evidence',async()=>{
+ for(const matched of [false,true]){
+  let saved,lease,scans=0;
+  const row={_id:'story',kind:'story',visual:matched?{status:'matched',method:'logo'}:{status:'queued'},
+   geminiReview:{status:'checked',coverage:'representative'}};
+  const queue=install({History:{findOneAndUpdate(f,u){lease=u.$set.visualLease;return {select:()=>({lean:async()=>row})};},
+   async updateOne(filter,update){saved={filter,update};return {modifiedCount:1};}},Product:{distinct:async()=>[]},
+   mongoose:{connection:{readyState:1}},canRun:()=>true,recognize:async()=>{scans++;}});
+  assert.equal(await queue.tick(),true);assert.equal(scans,0);assert.equal(saved.filter.visualLease,lease);
+  assert.equal(saved.update.$unset.visualInput,1);assert.equal(saved.update.$set['competitorVisual.status'],'sampled');
+  assert.equal(saved.update.$set.visual?.status,matched?undefined:'no_match');
+ }
+});

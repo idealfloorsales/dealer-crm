@@ -19,7 +19,7 @@ test('only recent public feed media without a completed second opinion are eligi
  assert.equal(eligible({...feed,geminiReview:{status:'queued',expiresAt:new Date(+now-1)}},now),true);
  assert.equal(cleanSamples([sample]).length,1);
  assert.equal(cleanSamples([{...sample,data:'bad'},{...sample,data:'/9j/'+'A'.repeat(120001)},{...sample,source:'private'}]).length,0);
- assert.equal(cleanSamples(Array(10).fill(sample)).length,3);
+ assert.equal(cleanSamples(Array(10).fill(sample)).length,6);
  assert.equal(dayOf(now),'2026-12-01');
  assert.equal(backoff(429),21600000);assert.equal(backoff(403),86400000);
 });
@@ -64,7 +64,7 @@ function match(obj,filter){
    if(k==='$or')return v.some(x=>match(obj,x));
    const a=value(obj,k);
    if(v&&typeof v==='object'&&!(v instanceof Date)){
-     return Object.entries(v).every(([op,b])=>op==='$gt'?a>b:op==='$lt'?a<b:op==='$lte'?a<=b:op==='$in'?b.includes(a):op==='$exists'?((a!==undefined)===b):false);
+     return Object.entries(v).every(([op,b])=>op==='$gt'?a>b:op==='$lt'?a<b:op==='$lte'?a<=b:op==='$in'?b.includes(a):op==='$nin'?!b.includes(a):op==='$ne'?a!==b:op==='$exists'?((a!==undefined)===b):false);
    }
    return a===v;
  });
@@ -104,7 +104,9 @@ function harness({key='key',failure=0}={}){
  };
  const service=install({mongoose:{connection:{readyState:1,collection:name=>collections[name]||(collections[name]=memoryCollection())}},History,
   CompRef:{find:()=>({select:()=>({lean:async()=>rivals})})},env,now:()=>new Date(clock),schedule:false,
-  fetcher:async()=>{calls++;return providerFailure?{ok:false,status:providerFailure}:{ok:true,json:async()=>payload([ownMatch])}}});
+  fetcher:async(url,options)=>{calls++;if(providerFailure)return {ok:false,status:providerFailure};
+   const size=JSON.parse(options.body).generationConfig.responseSchema.properties.publications.minItems;
+   return {ok:true,json:async()=>({candidates:[{finishReason:'STOP',content:{parts:[{text:JSON.stringify({publications:Array.from({length:size},(_,i)=>({publicationIndex:i,matches:[ownMatch]}))})}]}}]})};}});
  const add=async id=>{const p={...feed,_id:id,timestamp:new Date(clock)};posts.set(id,p);return service.enqueue(p,[sample]);};
  return {service,env,collections,posts,add,calls:()=>calls,advance:ms=>clock+=ms,setFailure:n=>providerFailure=n};
 }
@@ -162,4 +164,23 @@ test('saved public stories remain eligible, and unfinished AI work survives a mu
  const job=h.collections.instagram_gemini_jobs.docs.get('saved');assert.equal(job.expiresAt,undefined);
  h.advance(7*86400000);assert.equal((await h.service.status()).pending,1);
  assert.equal(await h.service.tick(),true);assert.equal(h.posts.get('saved').geminiReview.status,'checked');
+});
+test('sixteen publications share one quota reservation and retain separate durable results',async()=>{
+ const h=harness();await h.service.setEnabled(true,'admin');
+ for(let i=0;i<16;i++)assert.equal(await h.add('batch'+i),true);
+ assert.equal(await h.service.tick(),true);assert.equal(h.calls(),1);
+ assert.equal((await h.service.status()).used,1);assert.equal((await h.service.status()).pending,0);
+ for(let i=0;i<16;i++)assert.equal(h.posts.get('batch'+i).geminiReview.status,'checked');
+});
+test('prepared public story frames persist even while AI is disabled and disappear only after a successful response',async()=>{
+ const h=harness();
+ const post={...feed,_id:'story',kind:'story',permalink:'https://www.instagram.com/stories/dealer/123456789/',mediaArchive:{state:'sampled'}};
+ h.posts.set(post._id,post);
+ assert.equal(await h.service.enqueue(post,[sample],{prepared:true}),true);
+ assert.equal(h.posts.get('story').geminiReview.coverage,'representative');
+ assert.equal(await h.service.tick(),false);assert.equal(h.calls(),0);
+ assert.equal(h.collections.instagram_gemini_jobs.docs.size,1);
+ await h.service.setEnabled(true,'admin');h.advance(7*86400000);
+ assert.equal(await h.service.tick(),true);assert.equal(h.posts.get('story').geminiReview.coverage,'representative');
+ assert.equal(h.collections.instagram_gemini_jobs.docs.size,0);
 });

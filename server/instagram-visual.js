@@ -117,7 +117,7 @@ async function inspector(codes,competitors=[],logoCacheFile) {
     };
 }
 
-async function* frames(bytes, directory, {nextFrame=0,frameBudget=FRAME_BATCH}={}) {
+async function* frames(bytes, directory, {nextFrame=0,frameBudget=FRAME_BATCH,representative=false}={}) {
     const {execFile} = require('node:child_process');
     const {promisify} = require('node:util');
     const {writeFile,unlink} = require('node:fs/promises');
@@ -136,13 +136,14 @@ async function* frames(bytes, directory, {nextFrame=0,frameBudget=FRAME_BATCH}={
         const frameCount=Math.ceil(last/FRAME_STEP)+1;
         const start=Number.isSafeInteger(nextFrame) && nextFrame>=0 ? nextFrame : 0;
         const stop=Math.min(frameCount,start+frameBudget);
-        for (let index=start;index<stop;index++) {
-            const time=Math.min(index*FRAME_STEP,last).toFixed(3);
+        const indices=representative?Array.from({length:6},(_,i)=>i):Array.from({length:stop-start},(_,i)=>start+i);
+        for (const index of indices) {
+            const time=(representative?last*index/5:Math.min(index*FRAME_STEP,last)).toFixed(3);
             const {stdout}=await run('ffmpeg',['-nostdin','-loglevel','error',...input,'-threads','1','-ss',time,'-i',file,'-map','0:v:0',
                 '-vf','scale=w=800:h=800:force_original_aspect_ratio=decrease','-frames:v','1',
                 '-threads','1','-c:v','png','-f','image2pipe','pipe:1'],{encoding:'buffer',timeout:6000,maxBuffer:3*1024*1024});
             if (!stdout.length) throw Error('frame unavailable');
-            yield {buffer:stdout,seconds:Number(time),nextFrame:index+1,complete:index+1===frameCount};
+            yield {buffer:stdout,seconds:Number(time),nextFrame:index+1,complete:representative?index===5:index+1===frameCount};
         }
     } finally { await unlink(file).catch(()=>{}); }
 }
@@ -226,6 +227,17 @@ if (require.main===module) process.once('message',async ({input,codes,directory,
     let recognizer;
     let result={status:'unavailable'};
     try {
+        if(input.sampleOnly){
+            const review=collector(true,6);
+            for(const asset of input.assets||[]){
+                const buffer=await archivedDownload(asset.url||asset.thumbnail,asset.video?24*1024*1024:8*1024*1024,archiveFiles,directory);
+                if(asset.video){
+                    for await(const frame of frames(buffer,directory,{representative:true}))await review.capture(frame.buffer,{source:'frame',slide:asset.slide,seconds:frame.seconds});
+                }else await review.capture(buffer,{source:'photo',slide:asset.slide});
+            }
+            result={status:'sampled',geminiSamples:review.samples};
+            return;
+        }
         recognizer=await inspector(codes,competitors,logoCacheFile);
         const scan=competitors.length?analyzeMulti:analyze;
         const review=collector(input.wantGeminiSample===true);
