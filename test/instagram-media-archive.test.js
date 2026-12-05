@@ -68,10 +68,11 @@ function matches(doc,filter){return Object.entries(filter).every(([k,v])=>{
  return v===null?actual==null:actual===v;
 });}
 function set(doc,key,value){const keys=key.split('.'),last=keys.pop();let target=doc;for(const k of keys)target=target[k]||(target[k]={});target[last]=structuredClone(value);}
-function harness({fail=false,active=false}={}){
+function harness({fail=false,active=false,missingCover=false}={}){
  let doc={_id:'history',username:'dealer',id:'123456789',kind:'story',timestamp:new Date(),
   visual:{status:'unavailable'},archiveInput:{assets:[{slide:0,video:false,url:'https://scontent.cdninstagram.com/photo.jpg'}]},
   mediaArchive:{state:'queued'},archiveDue:new Date(active?Date.now()+300000:0),...(active?{archiveLease:'other-worker'}:{})};
+ if(missingCover)doc.archiveInput.assets=[{slide:0,video:true,url:'https://scontent.cdninstagram.com/video.mp4',thumbnail:'https://scontent.cdninstagram.com/expired.jpg'}];
  let copies=0,reads=0,allowed=true,route;
  const apply=u=>{for(const [k,v] of Object.entries(u.$set||{}))set(doc,k,v);for(const k of Object.keys(u.$unset||{}))delete doc[k];};
  const query=result=>({select(){return this;},sort(){return this;},limit(){return this;},lean:async()=>structuredClone(result)});
@@ -80,7 +81,7 @@ function harness({fail=false,active=false}={}){
   async updateOne(f,u){if(!matches(doc,f))return {matchedCount:0};apply(u);return {matchedCount:1};},async bulkWrite(){}};
  const options={History,mediaStore:{put:async(k,b,mime)=>{copies++;return {key:k,bytes:b.length,mime};},get:async()=>{reads++;return {buffer:picture,mime:'image/jpeg'};}},
   mongoose:{connection:{readyState:1}},app:{get:(p,g,fn)=>route=fn},Dealer:{find:()=>query(allowed?[{instagram:'dealer'}]:[])},
-  getDealerFilter:()=>({}),getWorkingDealerFilter:x=>x,requirePermission:()=>()=>{},download:async()=>{if(fail)throw Error('expired CDN');return picture;}};
+  getDealerFilter:()=>({}),getWorkingDealerFilter:x=>x,requirePermission:()=>()=>{},download:async url=>{if(fail||missingCover&&url.endsWith('.jpg'))throw Error('expired CDN');return missingCover?Buffer.from('0000ftypisom0000'):picture;}};
  const service=install(options);
  return {service,restart:()=>install(options),doc:()=>doc,copies:()=>copies,reads:()=>reads,setAllowed:x=>allowed=x,
   async open(){const res={code:200,status(n){this.code=n;return this;},sendStatus(n){this.code=n;return this;},set(){return this;},type(){return this;},send(b){this.body=b;return this;},json(b){this.body=b;return this;}};await route({params:{username:'dealer',id:'123456789',index:'0'}},res);return res;}};
@@ -96,6 +97,11 @@ test('unavailable sources stay retryable and active archive leases never launch 
  const h=harness({fail:true});assert.equal(await h.service.tick(),false);assert.equal(h.doc().mediaArchive.state,'retry');
  assert.ok(h.doc().archiveInput.assets.length);assert.ok(h.doc().archiveDue>new Date());assert.equal(h.doc().archiveLease,undefined);
  const locked=harness({active:true});assert.equal(await locked.service.tick(),false);assert.equal(locked.copies(),0);
+});
+test('an expired optional cover cannot invalidate an already verified full video copy',async()=>{
+ const h=harness({missingCover:true});assert.equal(await h.service.tick(),true);
+ assert.equal(h.doc().mediaArchive.state,'stored');assert.equal(h.doc().mediaArchive.files.length,1);
+ assert.equal(h.doc().mediaArchive.files[0].mime,'video/mp4');assert.equal(h.doc().visual.status,'queued');
 });
 test('publication filters distinguish empty dealers, own/rival/both materials, formats and queues',()=>{
  const own={ideal:true,kind:'story',brands:[],archive:{state:'stored'}},rival={ideal:false,url:'https://instagram.com/reel/ABC/',brands:['RIMI']};

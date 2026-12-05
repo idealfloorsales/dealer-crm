@@ -64,9 +64,15 @@ function install({History,mediaStore,mongoose,app,Dealer,getDealerFilter,getWork
             for(const asset of job.archiveInput?.assets||[]){
                 for(const role of ['url','thumbnail']){
                     if(!asset[role]||files.some(f=>f.slide===asset.slide&&f.role===role))continue;
-                    const key=keyOf(job.username,job.id,asset.slide,role),buffer=await download(asset[role],MAX_BYTES),mime=mediaType(buffer);
-                    if((role==='url'&&asset.video)!==(mime==='video/mp4'))throw Error('invalid_media');
-                    const stored=await mediaStore.put(key,buffer,mime);
+                    const key=keyOf(job.username,job.id,asset.slide,role);let stored;
+                    try{
+                        const buffer=await download(asset[role],MAX_BYTES),mime=mediaType(buffer);
+                        if((role==='url'&&asset.video)!==(mime==='video/mp4'))throw Error('invalid_media');
+                        stored=await mediaStore.put(key,buffer,mime);
+                    }catch(error){
+                        if(role==='thumbnail'&&files.some(f=>f.slide===asset.slide&&f.role==='url'))continue;
+                        throw error;
+                    }
                     files.push({...stored,slide:asset.slide,role});
                     // Checkpoint each complete file before attempting the next one.
                     const saved=await History.updateOne({_id:job._id,archiveLease:lease},{$set:{'mediaArchive.files':files}});
