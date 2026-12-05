@@ -194,7 +194,8 @@ function install({mongoose,History,CompRef,env=process.env,fetcher=fetch,now=()=
         }catch(error){console.warn('Instagram Gemini worker interrupted',error.name);return false;}
         finally{busy=false;}
     }
-    if(schedule){console.info('Instagram Gemini integration configured='+configured()+' mode=admin-opt-in');setTimeout(tick,25000).unref();setInterval(tick,60000).unref();}
+    if(schedule){console.info('Instagram Gemini integration configured='+configured()+' mode=admin-opt-in');
+        setTimeout(async()=>{if(configured())await ensureIndexes().catch(()=>{});await tick();},25000).unref();setInterval(tick,60000).unref();}
     return {status,setEnabled,canSample,enqueue,tick,reserve};
 }
 module.exports={install,eligible,cleanSamples,publicBrands,decode,requestReview,collector,backoff,dayOf,MODEL,DAILY_LIMIT,MAX_QUEUE};

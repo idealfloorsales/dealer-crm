@@ -238,7 +238,8 @@ function install({History,Product,CompRef,mongoose,reviewer,mediaStore,recognize
                 // Free-tier AI has a small daily budget. Revisit saved stories
                 // when its queue has room instead of losing skipped evidence.
                 const deferred=await History.findOne({kind:'story','mediaArchive.state':'stored','geminiReview.status':{$exists:false},
-                    'visual.status':{$in:['no_match','partial','unavailable']}}).sort({timestamp:1}).select('+mediaArchive').lean();
+                    'visual.status':{$in:['no_match','partial','unavailable']},
+                    $or:[{textMatch:{$ne:true},'manualReview.confirmed':{$ne:true}},{'competitorVisual.matches.0':{$exists:false}}]}).sort({timestamp:1}).select('+mediaArchive').lean();
                 if(deferred&&await reviewer.canSample(deferred).catch(()=>false)){
                     const files=deferred.mediaArchive.files||[],bySlide=new Map();
                     for(const f of files){if(!bySlide.has(f.slide))bySlide.set(f.slide,{slide:f.slide,video:false});const a=bySlide.get(f.slide);a[f.role]='crm-archive:'+f.key;if(f.role==='url')a.video=f.mime==='video/mp4';}
