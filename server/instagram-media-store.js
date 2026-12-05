@@ -54,7 +54,8 @@ function createMediaStore({connection,token,google}){
                 body:JSON.stringify({id:fileId,name:'IG-'+key+(mime==='video/mp4'?'.mp4':mime==='image/png'?'.png':mime==='image/webp'?'.webp':'.jpg'),parents:[folderId],mimeType:mime})});
             const location=session.headers.get('location');
             if(!location?.startsWith('https://www.googleapis.com/upload/drive/'))throw Error('media_store_error');
-            await request(location,{method:'PUT',headers:{...headers,'Content-Type':mime,'Content-Length':String(buffer.length)},body:buffer});
+            const uploaded=await request(location,{method:'PUT',headers:{...headers,'Content-Type':mime,'Content-Length':String(buffer.length)},body:buffer});
+            await uploaded.arrayBuffer();
             checked=await (await request('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(fileId)+'?fields=id,size,md5Checksum,shared,trashed,mimeType',{headers})).json();
         }
         if(checked.shared||checked.trashed||Number(checked.size)!==buffer.length||checked.md5Checksum!==md5||checked.mimeType!==mime)throw Error('media_verify_failed');

@@ -190,3 +190,16 @@ test('missing story Actor is reported separately and does not launch repeatedly'
  await h.monitor.tick();h.advance(3600000);await h.monitor.tick();assert.equal(h.launches.length,1);
  h.setLegacyMissing();status=await h.monitor.status();assert.equal(status.state,'provider_unavailable');
 });
+test('archive upgrade recovers only current allowed story locators with bounded read-only provider calls',async()=>{
+ const {recoverRecentMedia}=require('../server/instagram-stories'),calls=[],archived=[];
+ const actor='K9fzgWN0Vx7SDEWxS';
+ const run=(id,extra={})=>({actId:actor,status:'SUCCEEDED',defaultDatasetId:id,finishedAt:now,...extra});
+ const result=await recoverRecentMedia({now,usernames:['dealer'],archive:async(u,p)=>archived.push([u,p]),request:async(url,options)=>{
+  calls.push(url);assert.equal(options,undefined);assert.ok(!url.includes('token='));
+  if(url.startsWith('actors/'))return {data:{items:[run('dataset1'),run('dataset2'),run('dataset3',{actId:'another'}),run('dataset4',{finishedAt:new Date(+now-30*3600000)}),run('../invalid')]}};
+  return [item(),item({username:'other'}),item({source:'highlight'}),item({postedAt:new Date(+now-28*3600000).toISOString()})];
+ }});
+ assert.deepEqual(result,{datasets:2,posts:1});assert.equal(calls.length,3);assert.equal(archived.length,1);
+ assert.equal(archived[0][0],'dealer');assert.equal(archived[0][1][0].visualInput.assets[0].url,'https://scontent.cdninstagram.com/image.jpg');
+ assert.equal(archived[0][1][0].kind,'story');assert.equal(archived[0][1][0].timestamp.toISOString(),'2026-11-30T11:00:00.000Z');
+});
