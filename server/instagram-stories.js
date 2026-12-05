@@ -1,7 +1,9 @@
 'use strict';
 const {handles,handle}=require('../public/instagram-accounts');
 const {cdnUrl,brandInCaption}=require('./instagram-feed');
-const ACTOR='first-penguin~instagram-stories-scraper';
+// first-penguin/instagram-stories-downloader: the Store slug was renamed.
+// Apify's permanent Actor ID keeps the integration working across future renames.
+const ACTOR='K9fzgWN0Vx7SDEWxS';
 const MONITOR='apify-stories-monitor-v2';
 const INTERVAL_HOURS=24;
 const BATCH_SIZE=10, MAX_ITEMS=50, MAX_USD=0.20, INTERVAL=INTERVAL_HOURS*3600000;
@@ -78,7 +80,7 @@ function retryPause(error){
     return INTERVAL;
 }
 function install({mongoose,Dealer,getWorkingDealerFilter,archive,app,requireAdmin}) {
-    const schema=new mongoose.Schema({_id:String,state:String,runId:String,datasetId:String,usernames:[String],
+    const schema=new mongoose.Schema({_id:String,state:String,actorId:String,runId:String,datasetId:String,usernames:[String],
         leaseUntil:Date,leaseId:String,startedAt:Date,finishedAt:Date,error:String,received:Number,rejected:Number,costUsd:Number,retries:{type:Number,default:0},
         recognitionReported:Boolean,recognition:{total:Number,matched:Number,pending:Number,unavailable:Number},accounts:[{_id:false,username:String,status:String,checkedAt:Date}],
         cycleTargets:[String],remaining:[String],nextRunAt:Date,cyclePartial:Boolean,costUnknown:Boolean});
@@ -121,6 +123,15 @@ function install({mongoose,Dealer,getWorkingDealerFilter,archive,app,requireAdmi
                 {$set:{state:'failed',error:'launch_uncertain',finishedAt:now,nextRunAt:new Date(+now+INTERVAL)},...release});
             await Job.updateOne({_id:MONITOR},{$setOnInsert:{state:'idle'}},{upsert:true});
             const scheduled=await Job.findById(MONITOR).lean();
+            // Recover the old slug's definite launch refusal once. Never retry an
+            // uncertain launch or an existing run; new failures retain daily backoff.
+            if(scheduled&&!scheduled.actorId&&!scheduled.runId&&['failed','provider_unavailable'].includes(scheduled.state)&&
+                ['apify_http_404','actor-not-found','actor_unavailable'].includes(scheduled.error)){
+                await Job.updateOne({_id:MONITOR,state:scheduled.state,error:scheduled.error,
+                    actorId:{$exists:false},runId:{$exists:false},
+                    $or:[{leaseUntil:{$exists:false}},{leaseUntil:{$lt:now}}]},
+                    {$set:{actorId:ACTOR,nextRunAt:now}});
+            }
             const nextDaily=dailyNextRun(scheduled);
             if(scheduled && ['completed','partial'].includes(scheduled.state) && nextDaily &&
                 +nextDaily>+new Date(scheduled.nextRunAt||0)){
@@ -149,7 +160,7 @@ function install({mongoose,Dealer,getWorkingDealerFilter,archive,app,requireAdmi
                 const input=batchInput(job.remaining);
                 const usernames=input.usernames,remaining=job.remaining.slice(usernames.length);
                 // Persist the launch intent before POST; never start a second run with this lease.
-                const launch=await save({$set:{state:'starting',usernames,remaining,retries:0,error:''},$unset:{runId:1,datasetId:1}});
+                const launch=await save({$set:{state:'starting',actorId:ACTOR,usernames,remaining,retries:0,error:''},$unset:{runId:1,datasetId:1}});
                 if(!launch.matchedCount)return;
                 const result=await request('actors/'+ACTOR+'/runs?build=0.1.13&timeout=180&memory=256&maxTotalChargeUsd='+MAX_USD,
                     {method:'POST',body:JSON.stringify(input)});
