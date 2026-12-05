@@ -157,6 +157,9 @@ test('clear exact AI lettering may be applied automatically; weak and misspelled
   const result=decode(payload([{...ownMatch,visibleText:'IDEAL FLOOR',confidence:99,...patch}]),brands,[sample]);
   assert.equal(result[0].verified,undefined);
  }
+ const retained=decode(payload([{...ownMatch,visibleText:'IDEAL FLOOR',confidence:99},
+  {...ownMatch,sampleIndex:1,method:'logo',visibleText:'IDEAL',confidence:70}]),brands,[sample,{...sample,seconds:9}]);
+ assert.equal(retained[0].verified,true);assert.equal(retained[0].method,'lettering');
 });
 test('saved public stories remain eligible, and unfinished AI work survives a multi-day absence',async()=>{
  assert.equal(eligible({...feed,kind:'story',permalink:'https://www.instagram.com/stories/dealer/123456789/',mediaArchive:{state:'stored'}},now),true);

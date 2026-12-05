@@ -50,7 +50,8 @@ function decode(data,brands,samples){
         const verified=Number.isInteger(item.confidence)&&item.confidence>=98&&item.confidence<=100&&literal;
         const evidence={brandId:brand.id,method:item.method,source:sample.source,slide:sample.slide,seconds:sample.seconds,
             ...(verified?{verified:true,visibleText:item.visibleText}:{} )};
-        if(!found.has(brand.id)||item.method==='logo')found.set(brand.id,evidence);
+        const previous=found.get(brand.id);
+        if(!previous||verified&&!previous.verified||Boolean(verified)===Boolean(previous.verified)&&item.method==='logo')found.set(brand.id,evidence);
     }
     return [...found.values()];
 }
