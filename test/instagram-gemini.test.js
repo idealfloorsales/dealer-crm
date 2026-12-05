@@ -64,7 +64,7 @@ function match(obj,filter){
    if(k==='$or')return v.some(x=>match(obj,x));
    const a=value(obj,k);
    if(v&&typeof v==='object'&&!(v instanceof Date)){
-     return Object.entries(v).every(([op,b])=>op==='$gt'?a>b:op==='$lt'?a<b:op==='$lte'?a<=b:op==='$exists'?((a!==undefined)===b):false);
+     return Object.entries(v).every(([op,b])=>op==='$gt'?a>b:op==='$lt'?a<b:op==='$lte'?a<=b:op==='$in'?b.includes(a):op==='$exists'?((a!==undefined)===b):false);
    }
    return a===v;
  });
@@ -81,6 +81,7 @@ function memoryCollection(){
  }
  return {docs,indexes,
    async createIndex(keys,options){indexes.push({keys,options});return 'index';},
+   async updateMany(filter,update){let changed=0;for(const doc of docs.values())if(match(doc,filter)){change(doc,update,false);changed++;}return {modifiedCount:changed};},
    async findOne(filter){return copy([...docs.values()].find(d=>match(d,filter))||null);},
    async countDocuments(filter){return [...docs.values()].filter(d=>match(d,filter)).length;},
    async updateOne(filter,update,options={}){
@@ -140,4 +141,25 @@ test('modified scripts parse and UI includes explicit free-tier confirmation',()
  const ui=fs.readFileSync('public/instagram-report.js','utf8'),server=fs.readFileSync('server/instagram-report.js','utf8');
  assert.match(ui,/confirmedFreeTier:enabled/);assert.match(server,/gemini-settings',options\.requireAdmin/);
  assert.match(server,/confirmedFreeTier!==true/);assert.match(ui,/без автоматического зачёта/);
+});
+test('clear exact AI lettering may be applied automatically; weak and misspelled candidates never earn credits',()=>{
+ const brands=publicBrands(rivals);
+ const matches=decode(payload([{...ownMatch,visibleText:'IDEAL FLOOR',confidence:99},
+   {brandIndex:1,sampleIndex:0,method:'lettering',visibleText:'RIMI',confidence:98},
+   {brandIndex:2,sampleIndex:0,method:'logo',visibleText:'EBN',confidence:100}]),brands,[sample]);
+ assert.equal(matches[0].verified,true);assert.equal(matches[1].verified,true);assert.equal(matches[2].verified,undefined);
+ const [post]=classify([{...feed,geminiReview:{matches}}],[],competitorDirectory(rivals));
+ assert.equal(post.ideal,true);assert.equal(post.autoRecognized,true);assert.deepEqual(post.brands,['RIMI']);assert.equal(credits([post]),1);
+ assert.deepEqual(classify([{...feed,geminiReview:{matches}}],[],[])[0].brands,[]);
+ for(const patch of [{confidence:97},{visibleText:'IDEAL'},{confidence:101}]){
+  const result=decode(payload([{...ownMatch,visibleText:'IDEAL FLOOR',confidence:99,...patch}]),brands,[sample]);
+  assert.equal(result[0].verified,undefined);
+ }
+});
+test('saved public stories remain eligible, and unfinished AI work survives a multi-day absence',async()=>{
+ assert.equal(eligible({...feed,kind:'story',permalink:'https://www.instagram.com/stories/dealer/123456789/',mediaArchive:{state:'stored'}},now),true);
+ const h=harness();await h.service.setEnabled(true,'admin');await h.add('saved');
+ const job=h.collections.instagram_gemini_jobs.docs.get('saved');assert.equal(job.expiresAt,undefined);
+ h.advance(7*86400000);assert.equal((await h.service.status()).pending,1);
+ assert.equal(await h.service.tick(),true);assert.equal(h.posts.get('saved').geminiReview.status,'checked');
 });
