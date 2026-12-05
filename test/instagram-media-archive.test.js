@@ -109,6 +109,7 @@ test('publication filters distinguish empty dealers, own/rival/both materials, f
  assert.equal(matchesPresence([own,rival],'both'),true);assert.equal(formatOf(own),'story');assert.equal(formatOf(rival),'reel');
  assert.equal(matchesPresence([{...own,visual:{status:'queued'}}],'queued'),true);
  assert.equal(matchesPresence([{...own,archive:{state:'retry'}}],'archive-issue'),true);assert.equal(matchesPresence([own],'archive-issue'),false);
+ assert.equal(matchesPresence([{...own,archive:{state:'stored',files:[{}]}}],'archived'),true);assert.equal(matchesPresence([own],'archived'),false);
  const automatic={username:'dealer',id:'123456789',timestamp:new Date(),caption:'IDEAL FLOOR',manualReview:{decision:'rejected'}};
  assert.equal(classify([automatic],[],[])[0].ideal,false);assert.equal(classify([{...automatic,manualReview:{decision:'reset'}}],[],[])[0].ideal,true);
 });

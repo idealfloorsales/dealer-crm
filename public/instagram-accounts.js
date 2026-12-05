@@ -34,6 +34,7 @@
             case 'both':return own&&rivals;
             case 'queued':return posts.some(p=>p.visual?.status==='queued'||p.competitorStatus==='queued'||p.geminiReview?.status==='queued'||p.archive?.state==='queued');
             case 'archive-issue':return posts.some(p=>p.kind==='story'&&(!p.archive||['retry','partial'].includes(p.archive.state)));
+            case 'archived':return posts.some(p=>p.kind==='story'&&p.archive?.files?.length);
             default:return true;
         }
     }

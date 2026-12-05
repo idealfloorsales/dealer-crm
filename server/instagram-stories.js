@@ -79,11 +79,29 @@ function retryPause(error){
     if(error==='apify_http_429'||error==='rate-limit-exceeded'||error==='too-many-requests')return 3600000;
     return INTERVAL;
 }
-function install({mongoose,Dealer,getWorkingDealerFilter,archive,app,requireAdmin}) {
+// Recover already collected locators during the archive upgrade. These are
+// read-only provider calls; they must never start or resurrect a paid run.
+async function recoverRecentMedia({request,archive,usernames,now=new Date()}){
+    const since=new Date(+now-26*3600000);
+    const {data}=await request('actors/'+ACTOR+'/runs?status=SUCCEEDED&desc=1&limit=12&startedAfter='+encodeURIComponent(since.toISOString()));
+    if(!Array.isArray(data?.items))throw Error('invalid_run_response');
+    const posts=new Map();let datasets=0;
+    for(const run of data.items.slice(0,12)){
+        if(run.actId!==ACTOR||run.status!=='SUCCEEDED'||!(+new Date(run.finishedAt)>=+since)||
+            !/^[a-zA-Z0-9]{5,40}$/.test(run.defaultDatasetId||''))continue;
+        const items=await request('datasets/'+run.defaultDatasetId+'/items?format=json&clean=true&limit=100');datasets++;
+        for(const post of normalizeItems(items,usernames,now).posts)posts.set(post.username+'/'+post.id,post);
+    }
+    const groups=new Map();for(const post of posts.values()){if(!groups.has(post.username))groups.set(post.username,[]);groups.get(post.username).push(post);}
+    for(const [username,rows] of groups)await archive(username,rows);
+    return {datasets,posts:posts.size};
+}
+function install({mongoose,Dealer,getWorkingDealerFilter,archive,app,requireAdmin,mediaStore}) {
     const schema=new mongoose.Schema({_id:String,state:String,actorId:String,runId:String,datasetId:String,usernames:[String],
         leaseUntil:Date,leaseId:String,startedAt:Date,finishedAt:Date,error:String,received:Number,rejected:Number,costUsd:Number,retries:{type:Number,default:0},
         recognitionReported:Boolean,recognition:{total:Number,matched:Number,pending:Number,unavailable:Number},accounts:[{_id:false,username:String,status:String,checkedAt:Date}],
-        cycleTargets:[String],remaining:[String],nextRunAt:Date,cyclePartial:Boolean,costUnknown:Boolean});
+        cycleTargets:[String],remaining:[String],nextRunAt:Date,cyclePartial:Boolean,costUnknown:Boolean,
+        mediaRecoveryAt:Date,mediaRecoveryDue:Date,mediaRecoveryLease:String});
     const Job=mongoose.model('InstagramStoriesJob',schema);
     let busy=false;
     const configured=()=>Boolean(process.env.APIFY_TOKEN?.trim());
@@ -214,9 +232,29 @@ function install({mongoose,Dealer,getWorkingDealerFilter,archive,app,requireAdmi
     app.get('/api/admin/integrations/instagram/stories',requireAdmin,async(req,res)=>{
         try{res.json(await status());}catch(_){res.status(503).json({error:'Не удалось проверить сбор сторис'});}
     });
+    let recovering=false;
+    async function recoverMediaTick(){
+        if(!mediaStore||recovering||!configured()||mongoose.connection.readyState!==1)return;
+        recovering=true;const lease=randomUUID();let acquired=false;
+        try{
+            const now=new Date();
+            const job=await Job.findOneAndUpdate({_id:MONITOR,mediaRecoveryAt:{$exists:false},
+                $or:[{mediaRecoveryDue:{$exists:false}},{mediaRecoveryDue:{$lte:now}}]},
+                {$set:{mediaRecoveryLease:lease,mediaRecoveryDue:new Date(+now+15*60000)}},{new:true}).lean();
+            if(!job)return;acquired=true;
+            const dealers=await Dealer.find(getWorkingDealerFilter({})).select('instagram instagram_extra').lean();
+            const result=await recoverRecentMedia({request,archive,usernames:cycleHandles(dealers),now});
+            await Job.updateOne({_id:MONITOR,mediaRecoveryLease:lease},{$set:{mediaRecoveryAt:new Date()},$unset:{mediaRecoveryDue:1,mediaRecoveryLease:1}});
+            console.info('Instagram story media references recovered datasets='+result.datasets+' posts='+result.posts);
+        }catch(_){
+            if(acquired)await Job.updateOne({_id:MONITOR,mediaRecoveryLease:lease},{$set:{mediaRecoveryDue:new Date(Date.now()+3600000)},$unset:{mediaRecoveryLease:1}}).catch(()=>{});
+            console.warn('Instagram story media reference recovery delayed');
+        }finally{recovering=false;}
+    }
     console.info('Instagram stories integration configured='+configured()+' mode=automatic');
     setTimeout(tick,12000).unref();
     setInterval(tick,20000).unref();
-    return {status,tick};
+    if(mediaStore){setTimeout(recoverMediaTick,35000).unref();setInterval(recoverMediaTick,60000).unref();}
+    return {status,tick,recoverMediaTick};
 }
-module.exports={normalizeItems,install,cycleHandles,mergeAccounts,cycleProgress,batchInput,retryPause};
+module.exports={normalizeItems,install,cycleHandles,mergeAccounts,cycleProgress,batchInput,retryPause,recoverRecentMedia};

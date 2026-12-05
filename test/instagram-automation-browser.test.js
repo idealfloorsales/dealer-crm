@@ -48,6 +48,7 @@ test('Instagram publication/format filters, counters, archive viewer and layouts
     await page.locator('#ig-focus').selectOption(focus);assert.equal(await count(),total,focus);
     assert.equal(await page.locator('.ig-presence-tab[aria-pressed=true] b').textContent(),String(total));
    }
+   await page.locator('#ig-focus').selectOption('archived');assert.equal(await count(),1);
    await page.locator('#ig-focus').selectOption('published');await page.locator('#ig-format').selectOption('story');assert.equal(await count(),3);
    await page.locator('#ig-focus').selectOption('own');assert.equal(await count(),1);
    assert.match(await page.locator('#ig-results').innerText(),/Наши сторис/);
